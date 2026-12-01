@@ -10,6 +10,9 @@ trustLockfile: true
 peerDependencyRules:
   allowedVersions:
     'typeorm>ioredis': '6'
+    # This Redis adapter release declares NestJS peers through v11.
+    '@nest-lab/throttler-storage-redis@1.2.0>@nestjs/common': '12'
+    '@nest-lab/throttler-storage-redis@1.2.0>@nestjs/core': '12'
 
 packages:
   - back-end
@@ -114,8 +117,10 @@ overrides:
   "node-abi": "4.38.0"
   "follow-redirects": "1.16.2"
   "minimatch@>=7.0.0": "11.0.1"
-  "glob@>=9.0.0": "14.0.4"
+  "glob@>=9.0.0": "14.0.6"
   "effect": "3.22.1"
+  "engine.io": "6.6.12"
+  "cross-spawn": "7.1.0"
 
 # Refuse to resolve packages published fewer than 3 days ago (4320 minutes)
 # This blocks supply-chain attacks that race to publish malicious versions.
