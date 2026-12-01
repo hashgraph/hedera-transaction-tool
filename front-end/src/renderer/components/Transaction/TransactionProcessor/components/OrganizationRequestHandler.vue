@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { freeze } from '@renderer/services/transactionService';
 import type { TransactionApproverDto } from '@shared/interfaces/organization/approvers';
+import type { IAdHocReviewers, IReviewersChangedResponse } from '@shared/interfaces';
 import { TransactionRequest, type Handler, type Processable } from '..';
 
 import { computed, ref } from 'vue';
@@ -15,7 +16,7 @@ import usePersonalPassword from '@renderer/composables/usePersonalPassword';
 
 import { decryptPrivateKey } from '@renderer/services/keyPairService';
 import { addApprovers, addObservers, submitTransaction } from '@renderer/services/organization';
-import { ErrorCodes } from '@shared/constants';
+import { ErrorCodes, FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 
 import {
   assertIsLoggedInOrganization,
@@ -29,12 +30,17 @@ import {
 const props = defineProps<{
   observers: number[];
   approvers: TransactionApproverDto[];
+  // Sent with create. Only set when the reviewer feature is on (see BaseTransaction).
+  reviewerDigest?: string | null;
+  adHocReviewers?: IAdHocReviewers | null;
 }>();
 
 /* Emits */
 const emit = defineEmits<{
   (event: 'transaction:submit:success', id: number, transactionBytes: string): void;
   (event: 'transaction:submit:fail', error: unknown): void;
+  // Create was refused because the auto-matched reviewer groups changed since the preview.
+  (event: 'transaction:reviewers:changed', response: IReviewersChangedResponse): void;
   (event: 'loading:begin'): void;
   (event: 'loading:end'): void;
 }>();
@@ -122,7 +128,8 @@ async function handle(req: Processable) {
         const { id, transactionBytes } = await submit(publicKey, signature);
 
         const results = await Promise.allSettled([
-          upload('observers', id),
+          // With the reviewer feature on, observers were sent in the create request itself.
+          FEATURE_REVIEWER_ENABLED ? Promise.resolve() : upload('observers', id),
           upload('approvers', id),
           draft.deleteIfNotTemplate(),
         ]);
@@ -147,6 +154,14 @@ async function handle(req: Processable) {
           error instanceof RequestError &&
           error.code === ErrorCodes.TEX;
         if (canRetry) continue;
+
+        const changed = asReviewersChanged(error);
+        if (changed) {
+          // Nothing was created. Hand the current groups back so the creator can confirm them.
+          emit('transaction:reviewers:changed', changed);
+          return;
+        }
+
         emit('transaction:submit:fail', error);
         throw error;
       }
@@ -157,6 +172,13 @@ async function handle(req: Processable) {
 }
 
 /* Functions */
+function asReviewersChanged(error: unknown): IReviewersChangedResponse | null {
+  if (!(error instanceof RequestError) || error.status !== 409) return null;
+  const body = error.data as Partial<IReviewersChangedResponse> | undefined;
+  if (body?.code !== 'REVIEWERS_CHANGED' || !Array.isArray(body.mismatches)) return null;
+  return body as IReviewersChangedResponse;
+}
+
 async function sign(publicKey: string) {
   assertUserLoggedIn(user.personal);
   const password = await getPasswordAsync({
@@ -197,6 +219,13 @@ async function submit(publicKey: string, signature: string) {
     user.selectedOrganization.userKeys.find(k => k.publicKey === publicKey)?.id || -1,
     request.value.submitManually,
     request.value.reminderMillisecondsBefore,
+    FEATURE_REVIEWER_ENABLED
+      ? {
+          reviewerDigest: props.reviewerDigest ?? undefined,
+          reviewers: props.adHocReviewers ?? undefined,
+          observerUsers: props.observers.map(userId => ({ userId })),
+        }
+      : undefined,
   );
 }
 

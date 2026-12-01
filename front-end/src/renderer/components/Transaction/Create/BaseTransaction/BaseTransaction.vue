@@ -1,5 +1,6 @@
 <script lang="ts" generic="T extends Transaction, D extends Record<string, unknown>" setup>
 import type { TransactionApproverDto } from '@shared/interfaces/organization/approvers';
+import type { IReviewerPreviewMember, IReviewersChangedResponse } from '@shared/interfaces';
 import {
   getTransactionCommonData,
   hasStartTimestampChanged,
@@ -30,8 +31,16 @@ import useNetworkStore from '@renderer/stores/storeNetwork';
 import { ToastManager } from '@renderer/utils/ToastManager';
 import useAccountId from '@renderer/composables/useAccountId';
 import useLoader from '@renderer/composables/useLoader';
+import useReviewerPreview from '@renderer/composables/useReviewerPreview';
 
-import { assertUserLoggedIn, getErrorMessage, isAccountId } from '@renderer/utils';
+import {
+  assertUserLoggedIn,
+  getErrorMessage,
+  isAccountId,
+  isLoggedInOrganization,
+  uint8ToHex,
+} from '@renderer/utils';
+import { FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 import { getPropagationButtonLabel } from '@renderer/utils/transactions';
 
 import AppInput from '@renderer/components/ui/AppInput.vue';
@@ -45,6 +54,8 @@ import BaseDraftLoad, {
 } from '@renderer/components/Transaction/Create/BaseTransaction/BaseDraftLoad.vue';
 import BaseGroupHandler from '@renderer/components/Transaction/Create/BaseTransaction/BaseGroupHandler.vue';
 import BaseApproversObserverData from '@renderer/components/Transaction/Create/BaseTransaction/BaseApproversObserverData.vue';
+import BaseReviewerPreview from '@renderer/components/Transaction/Create/BaseTransaction/BaseReviewerPreview.vue';
+import ReviewersChangedModal from '@renderer/components/Transaction/Create/BaseTransaction/ReviewersChangedModal.vue';
 import { getTransactionType } from '@renderer/utils/sdk/transactions';
 import { AppCache } from '@renderer/caches/AppCache.ts';
 import useNextTransactionV2, {
@@ -125,6 +136,11 @@ const data = reactive<TransactionCommonData>({
 const observers = ref<number[]>([]);
 const approvers = ref<TransactionApproverDto[]>([]);
 
+// Ad-hoc reviewers added on top of the auto-matched groups. A null threshold means "everyone".
+const adHocMembers = ref<IReviewerPreviewMember[]>([]);
+const adHocThreshold = ref<number | null>(null);
+const showReviewersChanged = ref(false);
+
 const isProcessed = ref(false);
 const groupActionTaken = ref(false);
 const memoError = ref(false);
@@ -167,6 +183,27 @@ const hasTransactionChanged = computed(() => {
   return result;
 });
 
+// The transaction as it would be submitted, or null when it can't be built yet or the reviewer
+// preview doesn't apply (feature off, or a custom request that is processed as a group).
+const reviewerPreviewBytesHex = computed(() => {
+  if (!FEATURE_REVIEWER_ENABLED || customRequest) return null;
+  try {
+    return uint8ToHex(transaction.value.toBytes());
+  } catch {
+    return null;
+  }
+});
+
+const adHocReviewers = computed(() =>
+  adHocMembers.value.length > 0
+    ? {
+        members: adHocMembers.value,
+        // Always sent explicitly; "everyone" is the default the creator sees.
+        threshold: adHocThreshold.value ?? adHocMembers.value.length,
+      }
+    : null,
+);
+
 const hasDescriptionChanged = computed(() => {
   return description.value !== toRaw(initialDescription.value);
 });
@@ -194,6 +231,11 @@ const payerInfo = computed(() => {
     key: payerData.key.value,
     accountInfo: payerData.accountInfo.value,
   };
+});
+
+const reviewerPreview = useReviewerPreview({
+  bytesHex: reviewerPreviewBytesHex,
+  enabled: FEATURE_REVIEWER_ENABLED,
 });
 
 /* Handlers */
@@ -273,11 +315,33 @@ const handleCreate = async () => {
   }
 
   await withLoader(
-    () => transactionProcessor.value?.process(processable, observers.value, approvers.value),
+    () =>
+      transactionProcessor.value?.process(
+        processable,
+        observers.value,
+        approvers.value,
+        FEATURE_REVIEWER_ENABLED
+          ? { digest: reviewerPreview.reviewerDigest.value, adHoc: adHocReviewers.value }
+          : undefined,
+      ),
     'Failed to process transaction',
     60 * 1000,
     false,
   );
+};
+
+// Create was refused because the auto-matched reviewers changed after the preview. Nothing was
+// submitted; show what they are now and let the creator confirm before trying again.
+const handleReviewersChanged = (response: IReviewersChangedResponse) => {
+  const mismatch = response.mismatches[0]; // a single create has exactly one item
+  if (!mismatch) return;
+  reviewerPreview.applyConflict(mismatch.groups, mismatch.digest);
+  showReviewersChanged.value = true;
+};
+
+const handleReviewersChangedConfirm = async () => {
+  showReviewersChanged.value = false;
+  await handleCreate();
 };
 
 const handleExecuted = async ({ success, response, receipt }: ExecutedData) => {
@@ -459,7 +523,10 @@ defineExpose({
           )
         "
         :create-button-disabled="
-          !payerData.isValid.value || data.maxTransactionFee.toBigNumber().lte(0) || createDisabled
+          !payerData.isValid.value ||
+          data.maxTransactionFee.toBigNumber().lte(0) ||
+          createDisabled ||
+          reviewerPreview.pending.value
         "
         @add-to-group="handleGroupAction('add')"
         @edit-group-item="handleGroupAction('edit')"
@@ -501,6 +568,24 @@ defineExpose({
         <slot name="default" />
 
         <BaseApproversObserverData v-model:observers="observers" v-model:approvers="approvers" />
+
+        <div
+          v-if="
+            FEATURE_REVIEWER_ENABLED &&
+            isLoggedInOrganization(user.selectedOrganization) &&
+            !customRequest
+          "
+          class="row mt-6"
+        >
+          <BaseReviewerPreview
+            v-model:ad-hoc-members="adHocMembers"
+            v-model:ad-hoc-threshold="adHocThreshold"
+            :groups="reviewerPreview.groups.value"
+            :pending="reviewerPreview.pending.value"
+            :failed="reviewerPreview.failed.value"
+            :updated="reviewerPreview.updated.value"
+          />
+        </div>
       </div>
     </form>
 
@@ -513,7 +598,16 @@ defineExpose({
       :on-submitted="handleSubmit"
       :on-group-submitted="handleGroupSubmit"
       :on-local-stored="handleLocalStored"
+      :on-reviewers-changed="handleReviewersChanged"
       :save-draft="saveDraft"
+    />
+
+    <ReviewersChangedModal
+      v-if="FEATURE_REVIEWER_ENABLED"
+      v-model:show="showReviewersChanged"
+      :groups="reviewerPreview.groups.value"
+      @confirm="handleReviewersChangedConfirm"
+      @cancel="showReviewersChanged = false"
     />
 
     <BaseDraftLoad :transaction-ctor="transactionCtor" @draft-loaded="handleDraftLoaded" />
