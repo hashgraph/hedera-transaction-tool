@@ -219,13 +219,9 @@ async function submit(publicKey: string, signature: string) {
     user.selectedOrganization.userKeys.find(k => k.publicKey === publicKey)?.id || -1,
     request.value.submitManually,
     request.value.reminderMillisecondsBefore,
-    FEATURE_REVIEWER_ENABLED
-      ? {
-          reviewerDigest: props.reviewerDigest ?? undefined,
-          reviewers: props.adHocReviewers ?? undefined,
-          observerUsers: props.observers.map(userId => ({ userId })),
-        }
-      : undefined,
+    FEATURE_REVIEWER_ENABLED ? (props.reviewerDigest ?? undefined) : undefined,
+    FEATURE_REVIEWER_ENABLED ? (props.adHocReviewers ?? undefined) : undefined,
+    FEATURE_REVIEWER_ENABLED ? props.observers.map(userId => ({ userId })) : undefined,
   );
 }
 

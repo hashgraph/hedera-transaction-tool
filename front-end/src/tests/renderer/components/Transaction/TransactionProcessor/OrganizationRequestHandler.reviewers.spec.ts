@@ -116,8 +116,11 @@ const mountHandler = (props: Record<string, unknown> = {}) =>
 const run = (wrapper: ReturnType<typeof mountHandler>, request = buildRequest()) =>
   (wrapper.vm as unknown as HandlerVm).handle(request);
 
-// The reviewer data is the 10th argument of submitTransaction.
-const extrasOf = (callIndex = 0) => submitTransactionMock.mock.calls[callIndex][9];
+// The reviewer data is the last three arguments of submitTransaction (digest, reviewers, observers).
+const reviewerArgsOf = (callIndex = 0) => {
+  const [reviewerDigest, reviewers, observerUsers] = submitTransactionMock.mock.calls[callIndex].slice(9);
+  return { reviewerDigest, reviewers, observerUsers };
+};
 
 const changedBody = (): IReviewersChangedResponse => ({
   statusCode: 409,
@@ -150,7 +153,11 @@ describe('OrganizationRequestHandler.vue – reviewers and observers on create',
     test('sends nothing extra with create, even if reviewer props are present', async () => {
       await run(mountHandler({ reviewerDigest: 'd', adHocReviewers: { members: [], threshold: 1 } }));
 
-      expect(extrasOf()).toBeUndefined();
+      expect(reviewerArgsOf()).toEqual({
+        reviewerDigest: undefined,
+        reviewers: undefined,
+        observerUsers: undefined,
+      });
     });
 
     test('uploads observers with the old follow-up call after create', async () => {
@@ -170,7 +177,7 @@ describe('OrganizationRequestHandler.vue – reviewers and observers on create',
 
       await run(mountHandler({ observers: [5, 6], reviewerDigest: 'digest-1', adHocReviewers: adHoc }));
 
-      expect(extrasOf()).toEqual({
+      expect(reviewerArgsOf()).toEqual({
         reviewerDigest: 'digest-1',
         reviewers: adHoc,
         observerUsers: [{ userId: 5 }, { userId: 6 }],
@@ -186,7 +193,7 @@ describe('OrganizationRequestHandler.vue – reviewers and observers on create',
     test('leaves the digest out when there is no preview to compare against', async () => {
       await run(mountHandler({ reviewerDigest: null, adHocReviewers: null }));
 
-      expect(extrasOf()).toEqual({
+      expect(reviewerArgsOf()).toEqual({
         reviewerDigest: undefined,
         reviewers: undefined,
         observerUsers: [],
@@ -204,7 +211,7 @@ describe('OrganizationRequestHandler.vue – reviewers and observers on create',
       );
 
       expect(submitTransactionMock).toHaveBeenCalledTimes(2);
-      expect(extrasOf(1)).toEqual(expect.objectContaining({ reviewerDigest: 'digest-1' }));
+      expect(reviewerArgsOf(1)).toEqual(expect.objectContaining({ reviewerDigest: 'digest-1' }));
     });
 
     describe('when the reviewers changed since the preview (409)', () => {

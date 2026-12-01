@@ -28,13 +28,6 @@ import { decryptPrivateKey } from '../keyPairService';
 
 const controller = 'transactions';
 
-/* Reviewer data sent with create. Observers travel here only when the reviewer feature is on. */
-export interface SubmitReviewerExtras {
-  reviewerDigest?: string;
-  reviewers?: IAdHocReviewers;
-  observerUsers?: { userId: number; role?: 'STATUS' | 'FULL' }[];
-}
-
 /* Submits a transaction to the back end */
 export const submitTransaction = async (
   serverUrl: string,
@@ -46,7 +39,10 @@ export const submitTransaction = async (
   creatorKeyId: number,
   isManual?: boolean,
   reminderMillisecondsBefore?: number | null,
-  reviewerExtras?: SubmitReviewerExtras,
+  // The last three are only sent when the reviewer feature is on; an older back-end would strip them.
+  reviewerDigest?: string,
+  reviewers?: IAdHocReviewers,
+  observerUsers?: { userId: number; role?: 'STATUS' | 'FULL' }[],
 ): Promise<{ id: number; transactionBytes: string }> =>
   commonRequestHandler(async () => {
     const { data } = await axiosWithCredentials.post(`${serverUrl}/${controller}`, {
@@ -58,10 +54,9 @@ export const submitTransaction = async (
       creatorKeyId,
       isManual,
       reminderMillisecondsBefore: reminderMillisecondsBefore || undefined,
-      // Only present when the reviewer feature is on; an older back-end would strip them.
-      reviewerDigest: reviewerExtras?.reviewerDigest,
-      reviewers: reviewerExtras?.reviewers,
-      observerUsers: reviewerExtras?.observerUsers,
+      reviewerDigest,
+      reviewers,
+      observerUsers,
     });
 
     return { id: data.id, transactionBytes: data.transactionBytes };

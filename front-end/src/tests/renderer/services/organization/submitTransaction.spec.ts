@@ -24,8 +24,11 @@ describe('submitTransaction', () => {
     } as never);
   });
 
-  const submit = (extras?: Parameters<typeof submitTransaction>[9]) =>
-    submitTransaction(SERVER, 'name', 'desc', 'aabb', 'testnet', 'sig', 3, false, null, extras);
+  const submit = (...reviewerArgs: [
+    reviewerDigest?: string,
+    reviewers?: Parameters<typeof submitTransaction>[10],
+    observerUsers?: Parameters<typeof submitTransaction>[11],
+  ]) => submitTransaction(SERVER, 'name', 'desc', 'aabb', 'testnet', 'sig', 3, false, null, ...reviewerArgs);
   const body = () => vi.mocked(axiosWithCredentials.post).mock.calls[0][1] as Record<string, unknown>;
 
   test('posts to the transactions endpoint and returns the created id and bytes', async () => {
@@ -44,11 +47,7 @@ describe('submitTransaction', () => {
   test('sends the digest, ad-hoc reviewers with an explicit threshold, and observers in the create request', async () => {
     const reviewers = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
 
-    await submit({
-      reviewerDigest: 'digest-1',
-      reviewers,
-      observerUsers: [{ userId: 5 }],
-    });
+    await submit('digest-1', reviewers, [{ userId: 5 }]);
 
     expect(body()).toEqual(
       expect.objectContaining({
