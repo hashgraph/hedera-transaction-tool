@@ -74,4 +74,22 @@ describe('reviewer digest', () => {
     expect(digestOf([group({ id: 1 }), group({ id: 2 })])).not.toBe(base);
     expect(digestOf([group({ id: 2 })])).not.toBe(base);
   });
+
+  // Pins the exact digest format. Clients that later compute the digest with shared code must
+  // produce byte-identical results, so a change here is a breaking protocol change, not a refactor.
+  it('produces a pinned digest for a known input (format is part of the contract)', () => {
+    const groups = [
+      group({
+        id: 2, name: 'Ops', description: 'On call', threshold: 1,
+        members: [{ userId: 4, userKeyId: 1 }] as any,
+      }),
+      group({
+        id: 1, name: 'Finance', description: null, threshold: 2,
+        members: [{ userId: 5, userKeyId: 9 }, { userId: 3, userKeyId: 7 }] as any,
+      }),
+    ];
+
+    expect(digestOf(groups)).toBe('208cb1b56f3fdc8c5819c17268874cf636c3293f8cb5afd4b00c68267d3f06d5');
+    expect(digestOf([])).toBe('4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945');
+  });
 });

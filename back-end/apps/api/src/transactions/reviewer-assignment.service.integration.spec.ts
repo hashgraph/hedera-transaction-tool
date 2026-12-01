@@ -1,4 +1,14 @@
-import { DataSource } from 'typeorm';
+import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { mock } from 'jest-mock-extended';
+import { DataSource, EntityManager, Repository } from 'typeorm';
+import {
+  AccountId,
+  AccountUpdateTransaction,
+  Timestamp,
+  TransactionId,
+  TransferTransaction,
+} from '@hiero-ledger/sdk';
 
 import {
   EntityRole,
@@ -15,10 +25,19 @@ import {
   UserKey,
   UserStatus,
 } from '@entities';
+import {
+  ExecuteService,
+  NatsPublisherService,
+  SchedulerService,
+  SqlBuilderService,
+  TransactionSignatureService,
+  TransactionSnapshotService,
+} from '@app/common';
 import { createTestPostgresDataSource } from '../../../../test-utils/postgres-test-db';
 
 import { ReviewerAssignmentService, ReviewerDigestMismatchError } from './reviewer-assignment.service';
 import { computeReviewerDigest, toCanonicalGroups } from './reviewer-digest';
+import { TransactionsService } from './transactions.service';
 
 /**
  * Integration tests for ReviewerAssignmentService against a real Postgres container.
@@ -285,6 +304,127 @@ describe('ReviewerAssignmentService - Integration', () => {
         ),
       ).rejects.toThrow();
       expect(await dataSource.getRepository(TransactionReviewerList).count()).toBe(0);
+    });
+  });
+
+  /**
+   * The preview must tell the creator what create will actually assign. These run the real
+   * TransactionsService.previewReviewers (real SDK decode, real rule query) against real rows.
+   */
+  describe('previewReviewers (through TransactionsService)', () => {
+    let transactions: TransactionsService;
+
+    beforeEach(async () => {
+      const module = await Test.createTestingModule({
+        providers: [
+          TransactionsService,
+          { provide: getRepositoryToken(Transaction), useValue: mock<Repository<Transaction>>() },
+          { provide: DataSource, useValue: dataSource },
+          { provide: EntityManager, useValue: dataSource.manager },
+          { provide: ReviewerAssignmentService, useValue: service },
+          { provide: NatsPublisherService, useValue: mock<NatsPublisherService>() },
+          { provide: TransactionSignatureService, useValue: mock<TransactionSignatureService>() },
+          { provide: ExecuteService, useValue: mock<ExecuteService>() },
+          { provide: SchedulerService, useValue: mock<SchedulerService>() },
+          { provide: TransactionSnapshotService, useValue: mock<TransactionSnapshotService>() },
+          { provide: SqlBuilderService, useValue: mock<SqlBuilderService>() },
+        ],
+      }).compile();
+      transactions = module.get(TransactionsService);
+    });
+
+    const txId = new TransactionId(AccountId.fromString('0.0.1'), Timestamp.fromDate(new Date()));
+    const accountUpdate = (account: string) =>
+      Buffer.from(
+        new AccountUpdateTransaction().setTransactionId(txId).setAccountId(AccountId.fromString(account)).toBytes(),
+      );
+    const transfer = (from: string, to: string) =>
+      Buffer.from(
+        new TransferTransaction()
+          .setTransactionId(txId)
+          .addHbarTransfer(AccountId.fromString(from), -1)
+          .addHbarTransfer(AccountId.fromString(to), 1)
+          .toBytes(),
+      );
+    const preview = (transactionBytes: Buffer, mirrorNetwork = NETWORK) =>
+      transactions.previewReviewers({ transactionBytes, mirrorNetwork });
+
+    it('returns the group a rule on the targeted account assigns, with its members', async () => {
+      const { group, members } = await createGroup('Finance', 2, 2);
+      await createRule(group.id, { hederaId: '0.0.5', entityRole: EntityRole.ACCOUNT });
+
+      const result = await preview(accountUpdate('0.0.5'));
+
+      expect(result.groups).toHaveLength(1);
+      expect(result.groups[0]).toEqual(expect.objectContaining({ id: group.id, name: 'Finance', threshold: 2 }));
+      expect(result.groups[0].members.map(m => m.userKeyId).sort()).toEqual(members.map(m => m.userKeyId).sort());
+    });
+
+    it('returns nothing, with the empty digest, when no rule touches the transaction', async () => {
+      const { group } = await createGroup('Finance', 1, 1);
+      await createRule(group.id, { hederaId: '0.0.5' });
+
+      const result = await preview(accountUpdate('0.0.77'));
+
+      expect(result.groups).toEqual([]);
+      expect(result.digest).toBe(computeReviewerDigest([]));
+    });
+
+    it('honors the rule entity role: a receiver is not matched by a sender rule', async () => {
+      const { group } = await createGroup('Senders', 1, 1);
+      await createRule(group.id, { hederaId: '0.0.5', entityRole: EntityRole.SENDER });
+
+      expect((await preview(transfer('0.0.2', '0.0.5'))).groups).toEqual([]);
+      expect((await preview(transfer('0.0.5', '0.0.2'))).groups).toHaveLength(1);
+    });
+
+    it('honors the rule transaction type from the decoded transaction', async () => {
+      const { group } = await createGroup('Updates only', 1, 1);
+      await createRule(group.id, { hederaId: '0.0.5', transactionType: TransactionType.ACCOUNT_UPDATE });
+
+      expect((await preview(accountUpdate('0.0.5'))).groups).toHaveLength(1);
+      expect((await preview(transfer('0.0.2', '0.0.5'))).groups).toEqual([]);
+    });
+
+    it('matches rules regardless of the network spelling the client sends', async () => {
+      const { group } = await createGroup('Finance', 1, 1);
+      await createRule(group.id, { hederaId: '0.0.5' });
+
+      expect((await preview(accountUpdate('0.0.5'), '  TESTNET ')).groups).toHaveLength(1);
+      expect((await preview(accountUpdate('0.0.5'), 'mainnet')).groups).toEqual([]);
+    });
+
+    it('produces the digest that create accepts for the same transaction, and rejects it once a group changes', async () => {
+      const { group } = await createGroup('Finance', 1, 1);
+      await createRule(group.id, { hederaId: '0.0.5', entityRole: EntityRole.ACCOUNT });
+      const { digest } = await preview(accountUpdate('0.0.5'));
+
+      // What create persists for this transaction (fee payer + the updated account).
+      const { tx } = await createTransaction();
+      await dataSource
+        .getRepository(TransactionEntity)
+        .save({ transactionId: tx.id, hederaId: '0.0.5', network: NETWORK, entityRole: EntityRole.ACCOUNT });
+
+      await dataSource.getRepository(ReviewerGroup).update(group.id, { threshold: 1, name: 'Finance renamed' });
+      await expect(
+        dataSource.transaction(em => service.assign(tx.id, TransactionType.ACCOUNT_UPDATE, NETWORK, em, digest)),
+      ).rejects.toBeInstanceOf(ReviewerDigestMismatchError);
+
+      await dataSource.getRepository(ReviewerGroup).update(group.id, { name: 'Finance' });
+      await expect(
+        dataSource.transaction(em => service.assign(tx.id, TransactionType.ACCOUNT_UPDATE, NETWORK, em, digest)),
+      ).resolves.toBe(true);
+    });
+
+    it('writes nothing', async () => {
+      const { group } = await createGroup('Finance', 1, 1);
+      await createRule(group.id, { hederaId: '0.0.5' });
+
+      await preview(accountUpdate('0.0.5'));
+
+      expect(await dataSource.getRepository(TransactionReviewerList).count()).toBe(0);
+      expect(await dataSource.getRepository(TransactionReviewerListMember).count()).toBe(0);
+      expect(await dataSource.getRepository(Transaction).count()).toBe(0);
     });
   });
 });

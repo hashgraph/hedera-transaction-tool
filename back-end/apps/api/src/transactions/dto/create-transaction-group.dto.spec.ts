@@ -82,4 +82,42 @@ describe('CreateTransactionGroupDto', () => {
     const descriptionError = errors.find(e => e.property === 'description');
     expect(descriptionError?.constraints).toHaveProperty('maxLength');
   })
+
+  describe('reviewer digest, reviewers and observers on group items', () => {
+    const item = (extra: Record<string, unknown> = {}) => ({
+      seq: 1,
+      transaction: {
+        name: 'Send',
+        description: 'Test payment',
+        transactionBytes: 'deadbeef',
+        signature: 'beef',
+        creatorKeyId: 7,
+        mirrorNetwork: 'testnet',
+        ...extra,
+      },
+    })
+    // Same conversion as the app's ValidationPipe (no implicit conversion), so hex still becomes a Buffer.
+    const group = (extra: Record<string, unknown> = {}) =>
+      plainToInstance(CreateTransactionGroupDto, {
+        description: 'Batch',
+        atomic: false,
+        sequential: false,
+        groupItems: [item(extra)],
+      })
+
+    test('are accepted on an item transaction, so group create carries them like single create', () => {
+      const dto = group({
+        reviewerDigest: 'abc',
+        reviewers: { members: [{ userId: 1, userKeyId: 2 }], threshold: 1 },
+        observerUsers: [{ userId: 5, role: 'STATUS' }],
+      })
+
+      expect(validateSync(dto as any)).toHaveLength(0)
+    })
+
+    test('are validated inside the nested item, not silently skipped', () => {
+      expect(validateSync(group({ reviewers: { members: [] } }) as any).length).toBeGreaterThan(0)
+      expect(validateSync(group({ observerUsers: [{ userId: 1, role: 'ADMIN' }] }) as any).length).toBeGreaterThan(0)
+    })
+  })
 })

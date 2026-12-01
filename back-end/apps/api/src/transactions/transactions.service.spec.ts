@@ -1053,6 +1053,49 @@ describe('TransactionsService', () => {
         ]);
       });
 
+      it('applies ad-hoc reviewers and observers only to the item that sent them', async () => {
+        arrange();
+        entityManager.find
+          .mockResolvedValueOnce([{ id: 2 }, { id: 5 }] as any) // users across the batch
+          .mockResolvedValueOnce([{ id: 20, userId: 2 }] as any); // keys
+        const reviewers = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+
+        await service.createTransactions(
+          [
+            makeDto({ observerUsers: [{ userId: 5 }] }, '0.0.1'),
+            makeDto({ reviewers }, '0.0.2'),
+            makeDto({}, '0.0.3'),
+          ],
+          user as User,
+        );
+
+        // saved transactions get ids 1, 2, 3 in order
+        expect(reviewerAssignmentService.assignAdHoc).toHaveBeenCalledTimes(1);
+        expect(reviewerAssignmentService.assignAdHoc).toHaveBeenCalledWith(2, reviewers, transactionEntityManger);
+        const observerSaves = savedWith(TransactionObserver);
+        expect(observerSaves).toHaveLength(1);
+        expect(observerSaves[0][1]).toEqual([expect.objectContaining({ userId: 5, transactionId: 1 })]);
+        const readyForReview = (saveMock.mock.calls as any[])
+          .filter(([e, d]) => e === Transaction && d?.status === TransactionStatus.READY_FOR_REVIEW)
+          .map(([, d]) => d.id);
+        expect(readyForReview).toEqual([2]);
+      });
+
+      it('rejects the whole batch if one item has a reviewer key that is not the user\'s', async () => {
+        arrange();
+        entityManager.find
+          .mockResolvedValueOnce([{ id: 2 }] as any)
+          .mockResolvedValueOnce([{ id: 20, userId: 99 }] as any);
+
+        await expect(
+          service.createTransactions(
+            [makeDto({}, '0.0.1'), makeDto({ reviewers: { members: [{ userId: 2, userKeyId: 20 }] } }, '0.0.2')],
+            user as User,
+          ),
+        ).rejects.toThrow(ErrorCodes.KNF);
+        expect(saveMock).not.toHaveBeenCalled();
+      });
+
       it('does not swallow other reviewer assignment errors as a 409', async () => {
         arrange();
         reviewerAssignmentService.assign.mockRejectedValueOnce(new Error('boom'));
