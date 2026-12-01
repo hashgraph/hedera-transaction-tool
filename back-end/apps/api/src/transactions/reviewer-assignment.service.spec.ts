@@ -71,7 +71,7 @@ describe('ReviewerAssignmentService', () => {
       const result = await service.assign(1, TransactionType.ACCOUNT_CREATE, NETWORK, em);
 
       expect(result).toBe(false);
-      expect(em.findOne).not.toHaveBeenCalled();
+      expect(em.find).toHaveBeenCalledTimes(2); // entities + rules, no group lookup
     });
 
     it('normalizes case and whitespace before looking up reviewer rules', async () => {
@@ -106,7 +106,7 @@ describe('ReviewerAssignmentService', () => {
         id: 10, name: 'Approvers', description: null, threshold: 1,
         members: [{ userId: 2, userKeyId: 5, groupId: 10 } as any],
       };
-      em.findOne.mockResolvedValueOnce(group);
+      em.find.mockResolvedValueOnce([group as ReviewerGroup]);
 
       const result = await service.assign(1, TransactionType.ACCOUNT_CREATE, NETWORK, em);
 
@@ -138,12 +138,14 @@ describe('ReviewerAssignmentService', () => {
         id: 10, name: 'G', description: null, threshold: 1,
         members: [{ userId: 7, userKeyId: 1, groupId: 10 } as any],
       };
-      em.findOne.mockResolvedValueOnce(group);
+      em.find.mockResolvedValueOnce([group as ReviewerGroup]);
 
       const result = await service.assign(1, TransactionType.ACCOUNT_CREATE, NETWORK, em);
 
       expect(result).toBe(true);
-      expect(em.findOne).toHaveBeenCalledTimes(1);
+      expect(em.find).toHaveBeenCalledTimes(3); // entities + rules + one group lookup
+      expect(em.find).toHaveBeenNthCalledWith(3, ReviewerGroup, expect.objectContaining({ where: { id: expect.anything() } }));
+      expect(em.save).toHaveBeenCalledWith(TransactionReviewerList, expect.anything());
     });
 
     it('snapshots all group members including the transaction creator', async () => {
@@ -157,7 +159,7 @@ describe('ReviewerAssignmentService', () => {
           { userId: 99, userKeyId: 2, groupId: 10 } as any,
         ],
       };
-      em.findOne.mockResolvedValueOnce(group);
+      em.find.mockResolvedValueOnce([group as ReviewerGroup]);
 
       await service.assign(1, TransactionType.ACCOUNT_CREATE, NETWORK, em);
 
@@ -175,7 +177,7 @@ describe('ReviewerAssignmentService', () => {
     it('gracefully skips a group with no members', async () => {
       em.find.mockResolvedValueOnce([makeEntity()]);
       em.find.mockResolvedValueOnce([makeRule()]);
-      em.findOne.mockResolvedValueOnce({ id: 10, name: 'G', description: null, threshold: 1, members: [] });
+      em.find.mockResolvedValueOnce([{ id: 10, name: 'G', description: null, threshold: 1, members: [] }]);
 
       const result = await service.assign(1, TransactionType.ACCOUNT_CREATE, NETWORK, em);
 
@@ -186,11 +188,64 @@ describe('ReviewerAssignmentService', () => {
     it('gracefully skips a group when it no longer exists', async () => {
       em.find.mockResolvedValueOnce([makeEntity()]);
       em.find.mockResolvedValueOnce([makeRule()]);
-      em.findOne.mockResolvedValueOnce(null); // group deleted
+      em.find.mockResolvedValueOnce([]); // group deleted
 
       const result = await service.assign(1, TransactionType.ACCOUNT_CREATE, NETWORK, em);
 
       expect(result).toBe(false);
+    });
+  });
+
+  describe('match', () => {
+    const entities = [{ hederaId: '0.0.1', entityRole: EntityRole.FEE_PAYER }];
+
+    it('returns [] without querying when there are no entities', async () => {
+      const result = await service.match([], TransactionType.ACCOUNT_CREATE, NETWORK, em);
+
+      expect(result).toEqual([]);
+      expect(em.find).not.toHaveBeenCalled();
+    });
+
+    it('returns matched groups with members and writes nothing', async () => {
+      const group = {
+        id: 10, name: 'G', description: null, threshold: 1,
+        members: [{ userId: 7, userKeyId: 1, groupId: 10 }],
+      } as unknown as ReviewerGroup;
+      em.find.mockResolvedValueOnce([makeRule()]);
+      em.find.mockResolvedValueOnce([group]);
+
+      const result = await service.match(entities, TransactionType.ACCOUNT_CREATE, NETWORK, em);
+
+      expect(result).toEqual([group]);
+      expect(em.save).not.toHaveBeenCalled();
+      expect(em.create).not.toHaveBeenCalled();
+    });
+
+    it('omits groups that have no members or no longer exist', async () => {
+      const empty = { id: 10, name: 'E', description: null, threshold: 1, members: [] } as unknown as ReviewerGroup;
+      em.find.mockResolvedValueOnce([makeRule({ groupId: 10 }), makeRule({ id: 2, groupId: 11 })]);
+      em.find.mockResolvedValueOnce([empty]); // group 11 missing
+
+      const result = await service.match(entities, TransactionType.ACCOUNT_CREATE, NETWORK, em);
+
+      expect(result).toEqual([]);
+    });
+
+    it('returns groups in matched-rule order, deduplicated', async () => {
+      const g = (id: number) => ({
+        id, name: `G${id}`, description: null, threshold: 1,
+        members: [{ userId: id, userKeyId: 1, groupId: id }],
+      }) as unknown as ReviewerGroup;
+      em.find.mockResolvedValueOnce([
+        makeRule({ id: 1, groupId: 12 }),
+        makeRule({ id: 2, groupId: 10 }),
+        makeRule({ id: 3, groupId: 12 }),
+      ]);
+      em.find.mockResolvedValueOnce([g(10), g(12)]); // DB order differs from rule order
+
+      const result = await service.match(entities, TransactionType.ACCOUNT_CREATE, NETWORK, em);
+
+      expect(result.map(x => x.id)).toEqual([12, 10]);
     });
   });
 });

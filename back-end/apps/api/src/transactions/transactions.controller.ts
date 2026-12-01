@@ -49,6 +49,8 @@ import { TransactionsService } from './transactions.service';
 
 import {
   CreateTransactionDto,
+  ReviewerPreviewDto,
+  ReviewerPreviewRequestDto,
   SignatureImportResultDto,
   TransactionDto,
   TransactionFullDto,
@@ -80,6 +82,24 @@ export class TransactionsController {
     @GetUser() user: User,
   ): Promise<Transaction> {
     return this.transactionsService.createTransaction(body, user);
+  }
+
+  /* Preview the reviewer groups that would be auto-assigned on create */
+  @ApiOperation({
+    summary: 'Preview reviewer groups for a transaction',
+    description:
+      'Returns the reviewer groups that creating this transaction would auto-assign, plus an opaque ' +
+      'digest. Writes nothing. Send the digest as reviewerDigest on create to detect changes in between.',
+  })
+  @ApiResponse({
+    status: 201,
+    type: ReviewerPreviewDto,
+  })
+  @Post('/reviewer-preview')
+  @HttpCode(201)
+  @Serialize(ReviewerPreviewDto)
+  async previewReviewers(@Body() body: ReviewerPreviewRequestDto): Promise<ReviewerPreviewDto> {
+    return this.transactionsService.previewReviewers(body);
   }
 
   /* Import signatures from another transaction */

@@ -3287,3 +3287,98 @@ describe('TransactionsService.extractTransactionEntities', () => {
     expect(entities.filter(e => e.hederaId === '0.0.3' && e.entityRole === EntityRole.RECEIVER)).toHaveLength(1);
   });
 });
+
+describe('TransactionsService.previewReviewers', () => {
+  const NETWORK = 'testnet';
+  const TX_ID = new TransactionId(AccountId.fromString('0.0.1'), Timestamp.fromDate(new Date()));
+
+  let service: TransactionsService;
+  const assignment = mock<ReviewerAssignmentService>();
+  const entityManager = mockDeep<EntityManager>();
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    jest.mocked(getTransactionTypeEnumValue).mockReturnValue(TransactionType.ACCOUNT_UPDATE);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TransactionsService,
+        { provide: getRepositoryToken(Transaction), useValue: mock<Repository<Transaction>>() },
+        { provide: DataSource, useValue: mock<DataSource>() },
+        { provide: EntityManager, useValue: entityManager },
+        { provide: ReviewerAssignmentService, useValue: assignment },
+        { provide: NatsPublisherService, useValue: mock<NatsPublisherService>() },
+        { provide: TransactionSignatureService, useValue: mock<TransactionSignatureService>() },
+        { provide: ExecuteService, useValue: mock<ExecuteService>() },
+        { provide: SchedulerService, useValue: mock<SchedulerService>() },
+        { provide: TransactionSnapshotService, useValue: mock<TransactionSnapshotService>() },
+        { provide: SqlBuilderService, useValue: mock<SqlBuilderService>() },
+      ],
+    }).compile();
+    service = module.get(TransactionsService);
+  });
+
+  const bytesOf = () =>
+    Buffer.from(
+      new AccountUpdateTransaction()
+        .setTransactionId(TX_ID)
+        .setAccountId(AccountId.fromString('0.0.5'))
+        .toBytes(),
+    );
+
+  it('matches using the decoded entities and type, and returns canonical groups with a digest', async () => {
+    assignment.match.mockResolvedValueOnce([
+      {
+        id: 2, name: 'B', description: null, threshold: 1,
+        members: [{ userId: 9, userKeyId: 3 }, { userId: 4, userKeyId: 1 }],
+      },
+      { id: 1, name: 'A', description: 'd', threshold: 1, members: [{ userId: 1, userKeyId: 1 }] },
+    ] as any);
+
+    const result = await service.previewReviewers({
+      transactionBytes: bytesOf(),
+      mirrorNetwork: '  TESTNET ',
+    });
+
+    expect(assignment.match).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { hederaId: '0.0.1', network: NETWORK, entityRole: EntityRole.FEE_PAYER },
+        { hederaId: '0.0.5', network: NETWORK, entityRole: EntityRole.ACCOUNT },
+      ]),
+      TransactionType.ACCOUNT_UPDATE,
+      NETWORK,
+      entityManager,
+    );
+    expect(result.groups.map(g => g.id)).toEqual([1, 2]);
+    expect(result.groups[1].members).toEqual([
+      { userId: 4, userKeyId: 1 },
+      { userId: 9, userKeyId: 3 },
+    ]);
+    expect(result.digest).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('returns an empty list and the empty digest when nothing matches', async () => {
+    assignment.match.mockResolvedValueOnce([]);
+
+    const result = await service.previewReviewers({ transactionBytes: bytesOf(), mirrorNetwork: NETWORK });
+
+    expect(result.groups).toEqual([]);
+    expect(result.digest).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('writes nothing', async () => {
+    assignment.match.mockResolvedValueOnce([]);
+
+    await service.previewReviewers({ transactionBytes: bytesOf(), mirrorNetwork: NETWORK });
+
+    expect(entityManager.save).not.toHaveBeenCalled();
+    expect(entityManager.transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects bytes that are not a transaction', async () => {
+    await expect(
+      service.previewReviewers({ transactionBytes: Buffer.from('not a transaction'), mirrorNetwork: NETWORK }),
+    ).rejects.toThrow(BadRequestException);
+    expect(assignment.match).not.toHaveBeenCalled();
+  });
+});

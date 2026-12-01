@@ -85,9 +85,16 @@ import {
 
 import TransactionFactory from '@app/common/transaction-signature/model/transaction-factory';
 
-import { CreateTransactionDto, SignatureImportResultDto, UploadSignatureMapDto } from './dto';
+import {
+  CreateTransactionDto,
+  ReviewerPreviewDto,
+  ReviewerPreviewRequestDto,
+  SignatureImportResultDto,
+  UploadSignatureMapDto,
+} from './dto';
 
 import { ReviewerAssignmentService } from './reviewer-assignment.service';
+import { computeReviewerDigest, toCanonicalGroups } from './reviewer-digest';
 
 export enum CancelTransactionOutcome {
   CANCELED = 'CANCELED',
@@ -378,6 +385,32 @@ export class TransactionsService {
     );
 
     return transaction;
+  }
+
+  /* Previews which reviewer groups create would auto-assign. Uses the same decode and rule-match
+   * path as create (extractTransactionEntities + ReviewerAssignmentService.match) and writes nothing. */
+  async previewReviewers(dto: ReviewerPreviewRequestDto): Promise<ReviewerPreviewDto> {
+    const network = normalizeMirrorNetwork(dto.mirrorNetwork);
+
+    let sdkTransaction: SDKTransaction;
+    try {
+      sdkTransaction = SDKTransaction.fromBytes(dto.transactionBytes);
+    } catch {
+      throw new BadRequestException('Invalid transaction bytes');
+    }
+
+    const entities = this.extractTransactionEntities(sdkTransaction, network);
+    const type = getTransactionTypeEnumValue(sdkTransaction);
+
+    const matched = await this.reviewerAssignmentService.match(
+      entities,
+      type,
+      network,
+      this.entityManager,
+    );
+
+    const groups = toCanonicalGroups(matched);
+    return { groups, digest: computeReviewerDigest(groups) };
   }
 
   async createTransactions(dtos: CreateTransactionDto[], user: User): Promise<Transaction[]> {

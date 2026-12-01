@@ -154,6 +154,17 @@ describe('TransactionsController', () => {
     });
   });
 
+  describe('previewReviewers', () => {
+    it('delegates to the service', async () => {
+      const body = { transactionBytes: Buffer.from([1]), mirrorNetwork: 'testnet' };
+      const preview = { groups: [], digest: 'abc' };
+      transactionService.previewReviewers.mockResolvedValue(preview);
+
+      expect(await controller.previewReviewers(body)).toBe(preview);
+      expect(transactionService.previewReviewers).toHaveBeenCalledWith(body);
+    });
+  });
+
   describe('importSignatures', () => {
     it('should transform, validate and import signature map for a single object', async () => {
       const dtoInput = {
