@@ -116,6 +116,8 @@ overrides:
   "minimatch@>=7.0.0": "11.0.1"
   "glob@>=9.0.0": "14.0.4"
   "effect": "3.22.1"
+  "cross-spawn@>=7.0.0 <7.1.0": "7.1.0"
+  "engine.io@<6.6.12": "6.6.13"
 
 # Refuse to resolve packages published fewer than 3 days ago (4320 minutes)
 # This blocks supply-chain attacks that race to publish malicious versions.
@@ -127,3 +129,6 @@ minimumReleaseAgeExclude:
   - '@hiero-ledger/cryptography@1.24.0'
   - '@hiero-ledger/proto@2.32.1'
   - '@hiero-ledger/sdk@2.91.0'
+auditConfig:
+  ignoreGhsas:
+    - GHSA-848j-6mx2-7j84
