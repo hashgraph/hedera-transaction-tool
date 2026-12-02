@@ -137,7 +137,7 @@ minimumReleaseAgeExclude:
 # tar@7 (dev-only, via node-gyp and app-builder-lib) has advisories fixed only in tar 8.
 # tar 8 removed the Node-stream API that node-gyp relies on, and both parents still pin ^7,
 # so an override would break native rebuilds. We only extract official Electron/Node
-# tarballs at build time. Remove these once node-gyp and app-builder-lib support tar 8.
+# tarballs at build time. Remove these once node-gyp and app-builder-lib support tar 8 (#3851).
 auditConfig:
   ignoreGhsas:
     - GHSA-25mm-r35j-6hgm
