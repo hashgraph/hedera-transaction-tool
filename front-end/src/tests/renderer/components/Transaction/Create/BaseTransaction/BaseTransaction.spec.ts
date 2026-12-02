@@ -137,6 +137,13 @@ vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseDraftLoad.v
     template: '<div></div>',
   },
 }));
+// Reviewer UI has its own specs; stubbed so this file needs no Pinia.
+vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseReviewerPreview.vue', () => ({
+  default: { name: 'BaseReviewerPreview', template: '<div></div>' },
+}));
+vi.mock('@renderer/components/Transaction/Create/BaseTransaction/ReviewersChangedModal.vue', () => ({
+  default: { name: 'ReviewersChangedModal', template: '<div></div>' },
+}));
 vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseGroupHandler.vue', () => ({
   default: {
     name: 'BaseGroupHandler',
