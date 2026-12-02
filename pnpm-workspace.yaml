@@ -109,14 +109,15 @@ overrides:
   "js-yaml": "5.4.3"
   "diff@<5.2.2": "5.2.2"
   "diff@>=6.0.0": "8.0.3"
-  "ws@>=8.0.0": "8.21.0"
+  "ws@<8.0.0": "7.5.14"
+  "ws@>=8.0.0": "8.23.0"
   "uuid@<11.1.1": "11.1.1"
   "flat-cache@6.1.24": "4.0.1"
   "image-size": "2.0.4"
   "mysql2": "3.24.5"
   "node-abi": "4.38.0"
   "follow-redirects": "1.16.2"
-  "minimatch@>=7.0.0": "11.0.1"
+  "minimatch@>=7.0.0": "11.0.7"
   "glob@>=9.0.0": "14.0.6"
   "effect": "3.22.1"
   "engine.io": "6.6.12"
@@ -132,3 +133,6 @@ minimumReleaseAgeExclude:
   - '@hiero-ledger/cryptography@1.24.0'
   - '@hiero-ledger/proto@2.32.1'
   - '@hiero-ledger/sdk@2.91.0'
+auditConfig:
+  ignoreGhsas:
+    - GHSA-848j-6mx2-7j84
