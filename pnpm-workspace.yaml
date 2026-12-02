@@ -133,6 +133,3 @@ minimumReleaseAgeExclude:
   - '@hiero-ledger/cryptography@1.24.0'
   - '@hiero-ledger/proto@2.32.1'
   - '@hiero-ledger/sdk@2.91.0'
-auditConfig:
-  ignoreGhsas:
-    - GHSA-848j-6mx2-7j84
