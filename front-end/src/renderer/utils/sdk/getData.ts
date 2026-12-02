@@ -505,9 +505,15 @@ export function hasStartTimestampChanged(
     (initialStart.compare(now) > 0 || currentStart.compare(now) > 0);
 }
 
-export function transactionsDataMatch(t1Data: Record<string, unknown>, t2Data: Record<string, unknown>): boolean {
-  clearComparisonFields(t1Data);
-  clearComparisonFields(t2Data);
+// `extraIgnoreFields` are also excluded from the comparison, for callers that only care about a
+// subset of the data (e.g. the reviewer preview, which doesn't depend on memo or fee).
+export function transactionsDataMatch(
+  t1Data: Record<string, unknown>,
+  t2Data: Record<string, unknown>,
+  extraIgnoreFields: string[] = [],
+): boolean {
+  clearComparisonFields(t1Data, extraIgnoreFields);
+  clearComparisonFields(t2Data, extraIgnoreFields);
 
   // Defensive: `uiId` is a render-side stable key for endpoint rows and must
   // never affect the "has the user edited anything?" comparison. The current
@@ -520,8 +526,8 @@ export function transactionsDataMatch(t1Data: Record<string, unknown>, t2Data: R
 
 const comparisonIgnoreFields = ['validStart', 'startTimestamp', 'expirationTime'];
 
-const clearComparisonFields = (data: Record<string, unknown>) => {
-  for (const field of comparisonIgnoreFields) {
+const clearComparisonFields = (data: Record<string, unknown>, extraIgnoreFields: string[]) => {
+  for (const field of [...comparisonIgnoreFields, ...extraIgnoreFields]) {
     data[field] = undefined;
   }
 };

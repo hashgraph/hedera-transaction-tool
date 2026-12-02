@@ -17,10 +17,14 @@ export const REVIEWER_PREVIEW_DEBOUNCE_MS = 500;
  * answer, and hands the digest back for create.
  *
  * `bytesHex` is the transaction as it would be submitted, or null while the form can't build
- * one yet. A change to it re-asks after a short debounce; identical bytes never re-ask.
+ * one yet; the latest value is what gets sent. `matchKey` decides when to re-ask: it should only
+ * change when something the back-end matches on changes (type, fee payer, entities), not on every
+ * byte (valid start ticks, memo, fee). It defaults to the bytes themselves. A change re-asks after
+ * a short debounce; an identical key never re-asks.
  */
 export default function useReviewerPreview(options: {
   bytesHex: MaybeRefOrGetter<string | null>;
+  matchKey?: MaybeRefOrGetter<string | null>;
   enabled: MaybeRefOrGetter<boolean>;
   debounceMs?: number;
 }) {
@@ -140,7 +144,7 @@ export default function useReviewerPreview(options: {
 
   /* Watches */
   watch(
-    [() => toValue(options.bytesHex), active],
+    [() => toValue(options.matchKey ?? options.bytesHex), active],
     () => {
       updated.value = false; // the creator is editing; the line described an older answer
       schedule();

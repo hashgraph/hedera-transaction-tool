@@ -153,6 +153,8 @@ const transactionKey = ref<KeyList>(new KeyList([]));
 // rebuilds the bytes with a new validStart, which `transaction` never sees.
 let submittedSdkTransactionId: string | undefined;
 
+const REVIEWER_PREVIEW_IGNORED_FIELDS = ['transactionMemo', 'maxTransactionFee'];
+
 /* Computed */
 const transaction = computed(() => createTransaction({ ...data } as TransactionCommonData));
 
@@ -193,6 +195,11 @@ const reviewerPreviewBytesHex = computed(() => {
     return null;
   }
 });
+
+// Drives when the preview is re-asked. The transaction bytes change every second (the valid start
+// follows the clock) and on memo/fee edits, none of which affect which reviewers match, so it only
+// advances when some other field of the form data changed.
+const reviewerPreviewMatchKey = ref<string | null>(null);
 
 const adHocReviewers = computed(() =>
   adHocMembers.value.length > 0
@@ -235,6 +242,7 @@ const payerInfo = computed(() => {
 
 const reviewerPreview = useReviewerPreview({
   bytesHex: reviewerPreviewBytesHex,
+  matchKey: reviewerPreviewMatchKey,
   enabled: FEATURE_REVIEWER_ENABLED,
 });
 
@@ -496,6 +504,32 @@ onMounted(async () => {
 
 /* Watches */
 watch([() => payerData.key.value], updateTransactionKey, { immediate: true });
+
+let lastPreviewData: Record<string, unknown> | null = null;
+watch(
+  reviewerPreviewBytesHex,
+  bytesHex => {
+    if (bytesHex === null) {
+      lastPreviewData = null;
+      reviewerPreviewMatchKey.value = null;
+      return;
+    }
+    // transactionsDataMatch clears the ignored fields in place, hence the fresh getAllData copies.
+    if (
+      lastPreviewData &&
+      transactionsDataMatch(
+        lastPreviewData,
+        getAllData(transaction.value),
+        REVIEWER_PREVIEW_IGNORED_FIELDS,
+      )
+    ) {
+      return;
+    }
+    lastPreviewData = getAllData(transaction.value);
+    reviewerPreviewMatchKey.value = bytesHex;
+  },
+  { immediate: true },
+);
 
 /* Exposes */
 defineExpose({

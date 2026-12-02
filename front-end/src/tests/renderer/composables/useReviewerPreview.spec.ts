@@ -179,6 +179,27 @@ describe('useReviewerPreview', () => {
       expect(getPreviewMock).toHaveBeenCalledTimes(1);
     });
 
+    test('re-asks on matchKey changes only, sending the latest bytes', async () => {
+      getPreviewMock.mockResolvedValue(preview('d1'));
+      const bytesHex = ref<string | null>('a1');
+      const matchKey = ref<string | null>('k1');
+      const scope = effectScope();
+      scope.run(() => useReviewerPreview({ bytesHex, matchKey, enabled: true }));
+      await settle();
+      expect(getPreviewMock).toHaveBeenCalledTimes(1);
+
+      bytesHex.value = 'a2'; // e.g. a valid-start tick: same key, new bytes
+      await settle();
+      expect(getPreviewMock).toHaveBeenCalledTimes(1);
+
+      bytesHex.value = 'a3';
+      matchKey.value = 'k2';
+      await settle();
+      expect(getPreviewMock).toHaveBeenCalledTimes(2);
+      expect(getPreviewMock.mock.calls[1][1]).toBe('a3');
+      scope.stop();
+    });
+
     test('clears the groups and digest, without asking, when the form stops being buildable', async () => {
       getPreviewMock.mockResolvedValue(preview('d1', 1));
       const { bytesHex, groups, reviewerDigest, pending } = setup();

@@ -268,6 +268,21 @@ describe('BaseTransaction.vue – reviewers (feature on)', () => {
       expect(decoded.transactionId?.accountId?.toString()).toBe('0.0.5');
     });
 
+    test('does not ask again when only the valid start ticks or the memo changes', async () => {
+      const wrapper = mountBase();
+      await settle();
+      expect(getPreviewMock).toHaveBeenCalledTimes(1);
+
+      const controls = wrapper.findComponent({ name: 'TransactionIdControls' });
+      controls.vm.$emit('update:validStart', new Date(Date.now() + 60_000));
+      await settle();
+      controls.vm.$emit('update:validStart', new Date(Date.now() + 120_000));
+      await settle();
+
+      expect(getPreviewMock).toHaveBeenCalledTimes(1);
+      expect(header(wrapper).props('createButtonDisabled')).toBe(false);
+    });
+
     test('does not ask while the form cannot build a transaction yet, and does not hold create', async () => {
       const wrapper = mountBase({
         createTransaction: ({ validStart }: { validStart: Date }) => {
