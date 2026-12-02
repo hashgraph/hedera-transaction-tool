@@ -4,6 +4,7 @@ import {
   IsDate,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   MaxLength,
@@ -70,6 +71,7 @@ export class CreateTransactionDto {
     description: 'Ad-hoc reviewers added on top of any auto-matched reviewer groups.',
   })
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => CreateTransactionReviewersDto)
   reviewers?: CreateTransactionReviewersDto;
