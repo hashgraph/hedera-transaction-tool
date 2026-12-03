@@ -98,6 +98,8 @@ describe('CreateTransactionDto', () => {
     })
 
     test.each([
+      ['reviewers as an empty array', { reviewers: [] }],
+      ['reviewers as a non-object', { reviewers: 'x' }],
       ['empty reviewer members', { reviewers: { members: [] } }],
       ['reviewer member missing userKeyId', { reviewers: { members: [{ userId: 1 }] } }],
       ['non-integer reviewer userId', { reviewers: { members: [{ userId: 'x', userKeyId: 1 }] } }],
