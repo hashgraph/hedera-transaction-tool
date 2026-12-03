@@ -70,4 +70,46 @@ describe('CreateTransactionDto', () => {
     const descriptionError = errors.find(e => e.property === 'description');
     expect(descriptionError?.constraints).toHaveProperty('maxLength');
   });
+
+  describe('reviewer digest, reviewers and observerUsers', () => {
+    const base = {
+      name: 'Send',
+      description: 'Test payment',
+      transactionBytes: 'deadbeef',
+      signature: 'beef',
+      creatorKeyId: 7,
+      mirrorNetwork: 'testnet',
+    }
+
+    test('all three are optional', () => {
+      expect(validateSync(toDto(base) as any)).toHaveLength(0)
+    })
+
+    test('accepts a digest, reviewers with threshold, and observer ids', () => {
+      const dto = toDto({
+        ...base,
+        reviewerDigest: 'abc',
+        reviewers: { members: [{ userId: 1, userKeyId: 2 }, { userId: 3, userKeyId: 4 }], threshold: 2 },
+        observerUsers: [{ userId: 5 }, { userId: 6, role: 'STATUS' }],
+      })
+
+      expect(validateSync(dto as any)).toHaveLength(0)
+      expect(dto.reviewers?.members).toHaveLength(2)
+    })
+
+    test.each([
+      ['reviewers as an empty array', { reviewers: [] }],
+      ['reviewers as a non-object', { reviewers: 'x' }],
+      ['empty reviewer members', { reviewers: { members: [] } }],
+      ['reviewer member missing userKeyId', { reviewers: { members: [{ userId: 1 }] } }],
+      ['non-integer reviewer userId', { reviewers: { members: [{ userId: 'x', userKeyId: 1 }] } }],
+      ['threshold below 1', { reviewers: { members: [{ userId: 1, userKeyId: 1 }], threshold: 0 } }],
+      ['non-integer observer userId', { observerUsers: [{ userId: 'a' }] }],
+      ['unknown observer role', { observerUsers: [{ userId: 1, role: 'ADMIN' }] }],
+      ['non-array observers', { observerUsers: 5 }],
+      ['non-string digest', { reviewerDigest: 5 }],
+    ])('rejects %s', (_label, extra) => {
+      expect(validateSync(toDto({ ...base, ...extra }) as any).length).toBeGreaterThan(0)
+    })
+  })
 })

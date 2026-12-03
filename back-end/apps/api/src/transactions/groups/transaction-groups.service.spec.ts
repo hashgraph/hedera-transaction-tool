@@ -157,6 +157,41 @@ describe('TransactionGroupsService', () => {
       await expect(service.createTransactionGroup(userWithKeys, dto)).rejects.toThrow(BadRequestException);
     });
 
+    it('hands each item transaction to createTransactions untouched, including digest, reviewers and observers', async () => {
+      const itemTx = (name: string, extra: Record<string, unknown>) => ({
+        name,
+        description: 'Description',
+        transactionBytes: Buffer.from('0xabc01'),
+        creatorKeyId: 1,
+        signature: Buffer.from('0xabc02'),
+        mirrorNetwork: 'testnet',
+        ...extra,
+      });
+      const first = itemTx('First', {
+        reviewerDigest: 'digest-1',
+        reviewers: { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 },
+      });
+      const second = itemTx('Second', { observerUsers: [{ userId: 5 }] });
+      const dto: CreateTransactionGroupDto = {
+        description: 'description',
+        atomic: false,
+        sequential: false,
+        groupItems: [
+          { seq: 1, transaction: first },
+          { seq: 2, transaction: second },
+        ],
+      };
+      dataSource.manager.create.mockImplementation((_entity, data) => ({ ...data }) as any);
+      transactionsService.createTransactions.mockImplementation(async (dtos, _) =>
+        dtos.map(d => d as unknown as Transaction),
+      );
+
+      await service.createTransactionGroup(userWithKeys, dto);
+
+      // Per-item digests and ad-hoc data must reach the create path as sent, in item order.
+      expect(transactionsService.createTransactions).toHaveBeenCalledWith([first, second], userWithKeys);
+    });
+
     it('should create a transaction group', async () => {
       const dto: CreateTransactionGroupDto = {
         description: 'description',

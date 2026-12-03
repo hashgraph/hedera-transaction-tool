@@ -53,6 +53,7 @@ export enum ErrorCodes {
   RKNA = 'RKNA',
   TRPC = 'TRPC',
   RSIV = 'RSIV',
+  OCR = 'OCR',
 }
 
 export const ErrorMessages: { [key in ErrorCodes]: string } = {
@@ -109,4 +110,5 @@ export const ErrorMessages: { [key in ErrorCodes]: string } = {
   [ErrorCodes.RKNA]: 'The key assigned for review is not available on this account',
   [ErrorCodes.TRPC]: 'Transaction review phase is closed; no further review submissions are accepted',
   [ErrorCodes.RSIV]: 'Reviewer attestation signature is invalid',
+  [ErrorCodes.OCR]: 'The same observer was listed more than once with different roles',
 };

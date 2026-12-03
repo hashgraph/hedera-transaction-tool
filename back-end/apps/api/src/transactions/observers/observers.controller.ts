@@ -33,9 +33,16 @@ export class ObserversController {
   constructor(private observersService: ObserversService) {}
 
   /* Create transaction observers for the given transaction id with the user ids */
+  /**
+   * @deprecated Send observerUsers with POST /transactions instead. Kept only for clients
+   * that predate it; remove together with the front-end addObservers call at the forced upgrade.
+   */
   @ApiOperation({
     summary: 'Creates transaction observers',
-    description: 'Create transaction observers for the given transaction with the provided data.',
+    description:
+      'Deprecated: send observerUsers when creating the transaction instead. ' +
+      'Create transaction observers for the given transaction with the provided data.',
+    deprecated: true,
   })
   @ApiResponse({
     status: 201,

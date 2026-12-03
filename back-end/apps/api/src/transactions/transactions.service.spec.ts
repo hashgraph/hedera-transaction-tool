@@ -71,6 +71,7 @@ import {
   Transaction,
   TransactionEntity,
   TransactionObserver,
+  Role,
   TransactionReviewerList,
   TransactionSigner,
   TransactionStatus,
@@ -81,7 +82,7 @@ import {
 } from '@entities';
 
 import { CancelTransactionOutcome, TransactionsService } from './transactions.service';
-import { ReviewerAssignmentService } from './reviewer-assignment.service';
+import { ReviewerAssignmentService, ReviewerDigestMismatchError } from './reviewer-assignment.service';
 import { CreateTransactionDto } from './dto';
 
 jest.mock(`@app/common/utils`, () => {
@@ -937,6 +938,274 @@ describe('TransactionsService', () => {
       await expect(service.createTransaction(dto, user as User)).rejects.toThrow();
 
       client.close();
+    });
+
+    describe('reviewer digest, ad-hoc reviewers and observers', () => {
+      const makeDto = (overrides: Partial<CreateTransactionDto> = {}, accountId = '0.0.1'): CreateTransactionDto => {
+        const sdkTransaction = new AccountCreateTransaction().setTransactionId(
+          new TransactionId(AccountId.fromString(accountId), Timestamp.fromDate(new Date())),
+        );
+        return {
+          name: 'Transaction 1',
+          description: 'Description',
+          transactionBytes: Buffer.from(sdkTransaction.toBytes()),
+          creatorKeyId: 1,
+          signature: Buffer.from('0xabc02'),
+          mirrorNetwork: 'testnet',
+          ...overrides,
+        };
+      };
+
+      let client: Client;
+
+      const arrange = () => {
+        client = Client.forTestnet();
+        jest.mocked(attachKeys).mockImplementationOnce(async (usr: User) => { usr.keys = userKeys; });
+        jest.spyOn(PublicKey.prototype, 'verify').mockReturnValue(true);
+        jest.mocked(isExpired).mockReturnValue(false);
+        jest.mocked(isTransactionBodyOverMaxSize).mockReturnValue(false);
+        transactionsRepo.find.mockResolvedValue([]);
+        jest.spyOn(MirrorNetworkGRPC, 'fromBaseURL').mockReturnValue(MirrorNetworkGRPC.TESTNET);
+        jest.mocked(getClientFromNetwork).mockResolvedValue(client);
+        transactionsRepo.create.mockImplementation(((input: DeepPartial<Transaction>) => ({ ...input })) as any);
+        reviewerAssignmentService.assign.mockResolvedValue(false);
+      };
+
+      const savedWith = (entity: unknown) =>
+        (saveMock.mock.calls as any[]).filter(([e]) => e === entity);
+
+      afterEach(() => client?.close());
+
+      it('passes the digest to reviewer assignment', async () => {
+        arrange();
+        await service.createTransaction(makeDto({ reviewerDigest: 'abc' }), user as User);
+
+        expect(reviewerAssignmentService.assign).toHaveBeenCalledWith(
+          expect.any(Number), undefined, 'testnet', transactionEntityManger, 'abc',
+        );
+      });
+
+      it('skips the digest check when none is sent', async () => {
+        arrange();
+        await service.createTransaction(makeDto(), user as User);
+
+        expect(reviewerAssignmentService.assign).toHaveBeenCalledWith(
+          expect.any(Number), undefined, 'testnet', transactionEntityManger, undefined,
+        );
+      });
+
+      it('throws 409 with the current groups and digest on a digest mismatch, writing nothing further', async () => {
+        arrange();
+        const groups = [{ id: 1, name: 'G', description: null, threshold: 1, members: [] }];
+        entityManager.find
+          .mockResolvedValueOnce([{ id: 2 }, { id: 3 }] as any) // users
+          .mockResolvedValueOnce([{ id: 20, userId: 2 }] as any); // keys
+        reviewerAssignmentService.assign.mockRejectedValueOnce(new ReviewerDigestMismatchError(groups, 'new'));
+
+        const error = await service
+          .createTransaction(
+            makeDto({
+              reviewerDigest: 'old',
+              reviewers: { members: [{ userId: 2, userKeyId: 20 }] },
+              observerUsers: [{ userId: 3 }],
+            }),
+            user as User,
+          )
+          .catch(e => e);
+
+        expect(error).toBeInstanceOf(ConflictException);
+        expect(error.getResponse()).toEqual(
+          expect.objectContaining({
+            statusCode: 409,
+            code: 'REVIEWERS_CHANGED',
+            mismatches: [{ index: 0, groups, digest: 'new' }],
+          }),
+        );
+        expect(reviewerAssignmentService.assignAdHoc).not.toHaveBeenCalled();
+        expect(savedWith(TransactionObserver)).toHaveLength(0);
+        expect(
+          (saveMock.mock.calls as any[]).some(([e, d]) => e === Transaction && d?.status === TransactionStatus.READY_FOR_REVIEW),
+        ).toBe(false);
+      });
+
+      it('reports every stale item in a batch', async () => {
+        arrange();
+        reviewerAssignmentService.assign
+          .mockRejectedValueOnce(new ReviewerDigestMismatchError([], 'd0'))
+          .mockResolvedValueOnce(false)
+          .mockRejectedValueOnce(new ReviewerDigestMismatchError([], 'd2'));
+
+        const error = await service
+          .createTransactions(
+            [
+              makeDto({ reviewerDigest: 'x' }, '0.0.1'),
+              makeDto({ reviewerDigest: 'y' }, '0.0.2'),
+              makeDto({ reviewerDigest: 'z' }, '0.0.3'),
+            ],
+            user as User,
+          )
+          .catch(e => e);
+
+        expect(error).toBeInstanceOf(ConflictException);
+        expect(error.getResponse().mismatches.map((m: any) => [m.index, m.digest])).toEqual([
+          [0, 'd0'],
+          [2, 'd2'],
+        ]);
+      });
+
+      it('applies ad-hoc reviewers and observers only to the item that sent them', async () => {
+        arrange();
+        entityManager.find
+          .mockResolvedValueOnce([{ id: 2 }, { id: 5 }] as any) // users across the batch
+          .mockResolvedValueOnce([{ id: 20, userId: 2 }] as any); // keys
+        const reviewers = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+
+        await service.createTransactions(
+          [
+            makeDto({ observerUsers: [{ userId: 5 }] }, '0.0.1'),
+            makeDto({ reviewers }, '0.0.2'),
+            makeDto({}, '0.0.3'),
+          ],
+          user as User,
+        );
+
+        // saved transactions get ids 1, 2, 3 in order
+        expect(reviewerAssignmentService.assignAdHoc).toHaveBeenCalledTimes(1);
+        expect(reviewerAssignmentService.assignAdHoc).toHaveBeenCalledWith(2, reviewers, transactionEntityManger);
+        const observerSaves = savedWith(TransactionObserver);
+        expect(observerSaves).toHaveLength(1);
+        expect(observerSaves[0][1]).toEqual([expect.objectContaining({ userId: 5, transactionId: 1 })]);
+        const readyForReview = (saveMock.mock.calls as any[])
+          .filter(([e, d]) => e === Transaction && d?.status === TransactionStatus.READY_FOR_REVIEW)
+          .map(([, d]) => d.id);
+        expect(readyForReview).toEqual([2]);
+      });
+
+      it('rejects the whole batch if one item has a reviewer key that is not the user\'s', async () => {
+        arrange();
+        entityManager.find
+          .mockResolvedValueOnce([{ id: 2 }] as any)
+          .mockResolvedValueOnce([{ id: 20, userId: 99 }] as any);
+
+        await expect(
+          service.createTransactions(
+            [makeDto({}, '0.0.1'), makeDto({ reviewers: { members: [{ userId: 2, userKeyId: 20 }] } }, '0.0.2')],
+            user as User,
+          ),
+        ).rejects.toThrow(ErrorCodes.KNF);
+        expect(saveMock).not.toHaveBeenCalled();
+      });
+
+      it('does not swallow other reviewer assignment errors as a 409', async () => {
+        arrange();
+        reviewerAssignmentService.assign.mockRejectedValueOnce(new Error('boom'));
+
+        const error = await service.createTransaction(makeDto({ reviewerDigest: 'x' }), user as User).catch(e => e);
+
+        expect(error).toBeInstanceOf(BadRequestException);
+      });
+
+      it('creates the ad-hoc reviewer list and moves to READY_FOR_REVIEW even with no auto-matched group', async () => {
+        arrange();
+        entityManager.find
+          .mockResolvedValueOnce([{ id: 2 }] as any) // users
+          .mockResolvedValueOnce([{ id: 20, userId: 2 }] as any); // keys
+        const reviewers = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+
+        await service.createTransaction(makeDto({ reviewers }), user as User);
+
+        expect(reviewerAssignmentService.assignAdHoc).toHaveBeenCalledWith(
+          expect.any(Number), reviewers, transactionEntityManger,
+        );
+        expect(
+          (saveMock.mock.calls as any[]).some(([e, d]) => e === Transaction && d?.status === TransactionStatus.READY_FOR_REVIEW),
+        ).toBe(true);
+      });
+
+      it('creates observers in the same transaction, defaulting the role to FULL', async () => {
+        arrange();
+        entityManager.find.mockResolvedValueOnce([{ id: 5 }, { id: 6 }] as any);
+
+        await service.createTransaction(
+          makeDto({ observerUsers: [{ userId: 5 }, { userId: 6, role: Role.STATUS }] }),
+          user as User,
+        );
+
+        const [[, observers]] = savedWith(TransactionObserver);
+        expect(observers).toEqual([
+          expect.objectContaining({ userId: 5, role: Role.FULL }),
+          expect.objectContaining({ userId: 6, role: Role.STATUS }),
+        ]);
+        expect(observers.every((o: any) => o.transactionId === 1)).toBe(true);
+      });
+
+      it('deduplicates an observer repeated with the same role', async () => {
+        arrange();
+        entityManager.find.mockResolvedValueOnce([{ id: 5 }] as any);
+
+        await service.createTransaction(
+          makeDto({ observerUsers: [{ userId: 5 }, { userId: 5, role: Role.FULL }] }),
+          user as User,
+        );
+
+        const [[, observers]] = savedWith(TransactionObserver);
+        expect(observers).toHaveLength(1);
+      });
+
+      it('rejects the same observer listed with different roles', async () => {
+        arrange();
+
+        await expect(
+          service.createTransaction(
+            makeDto({ observerUsers: [{ userId: 5, role: Role.STATUS }, { userId: 5 }] }),
+            user as User,
+          ),
+        ).rejects.toThrow(ErrorCodes.OCR);
+        expect(saveMock).not.toHaveBeenCalled();
+      });
+
+      it('writes no observers when none are sent', async () => {
+        arrange();
+        await service.createTransaction(makeDto(), user as User);
+
+        expect(savedWith(TransactionObserver)).toHaveLength(0);
+        expect(entityManager.find).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['duplicate reviewers', { members: [{ userId: 2, userKeyId: 20 }, { userId: 2, userKeyId: 21 }] }, 'RGDM'],
+        ['a threshold above the member count', { members: [{ userId: 2, userKeyId: 20 }], threshold: 2 }, 'RGMT'],
+      ])('rejects %s before writing anything', async (_label, reviewers, code) => {
+        arrange();
+
+        await expect(service.createTransaction(makeDto({ reviewers }), user as User)).rejects.toThrow(code);
+        expect(saveMock).not.toHaveBeenCalled();
+      });
+
+      it('rejects a reviewer or observer user that does not exist', async () => {
+        arrange();
+        entityManager.find.mockResolvedValueOnce([{ id: 2 }] as any); // 3 requested, 1 found
+
+        await expect(
+          service.createTransaction(
+            makeDto({ reviewers: { members: [{ userId: 2, userKeyId: 20 }] }, observerUsers: [{ userId: 3 }] }),
+            user as User,
+          ),
+        ).rejects.toThrow('UNF');
+        expect(saveMock).not.toHaveBeenCalled();
+      });
+
+      it('rejects a reviewer key that is missing or belongs to another user', async () => {
+        arrange();
+        entityManager.find
+          .mockResolvedValueOnce([{ id: 2 }] as any)
+          .mockResolvedValueOnce([{ id: 20, userId: 99 }] as any);
+
+        await expect(
+          service.createTransaction(makeDto({ reviewers: { members: [{ userId: 2, userKeyId: 20 }] } }), user as User),
+        ).rejects.toThrow('KNF');
+        expect(saveMock).not.toHaveBeenCalled();
+      });
     });
 
     it('should extract publicKeys from AccountUpdateTransaction with new key', async () => {
@@ -3285,5 +3554,100 @@ describe('TransactionsService.extractTransactionEntities', () => {
       .addHbarTransfer(AccountId.fromString('0.0.3'), 1);
     const entities: TransactionEntity[] = extract(tx);
     expect(entities.filter(e => e.hederaId === '0.0.3' && e.entityRole === EntityRole.RECEIVER)).toHaveLength(1);
+  });
+});
+
+describe('TransactionsService.previewReviewers', () => {
+  const NETWORK = 'testnet';
+  const TX_ID = new TransactionId(AccountId.fromString('0.0.1'), Timestamp.fromDate(new Date()));
+
+  let service: TransactionsService;
+  const assignment = mock<ReviewerAssignmentService>();
+  const entityManager = mockDeep<EntityManager>();
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    jest.mocked(getTransactionTypeEnumValue).mockReturnValue(TransactionType.ACCOUNT_UPDATE);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TransactionsService,
+        { provide: getRepositoryToken(Transaction), useValue: mock<Repository<Transaction>>() },
+        { provide: DataSource, useValue: mock<DataSource>() },
+        { provide: EntityManager, useValue: entityManager },
+        { provide: ReviewerAssignmentService, useValue: assignment },
+        { provide: NatsPublisherService, useValue: mock<NatsPublisherService>() },
+        { provide: TransactionSignatureService, useValue: mock<TransactionSignatureService>() },
+        { provide: ExecuteService, useValue: mock<ExecuteService>() },
+        { provide: SchedulerService, useValue: mock<SchedulerService>() },
+        { provide: TransactionSnapshotService, useValue: mock<TransactionSnapshotService>() },
+        { provide: SqlBuilderService, useValue: mock<SqlBuilderService>() },
+      ],
+    }).compile();
+    service = module.get(TransactionsService);
+  });
+
+  const bytesOf = () =>
+    Buffer.from(
+      new AccountUpdateTransaction()
+        .setTransactionId(TX_ID)
+        .setAccountId(AccountId.fromString('0.0.5'))
+        .toBytes(),
+    );
+
+  it('matches using the decoded entities and type, and returns canonical groups with a digest', async () => {
+    assignment.match.mockResolvedValueOnce([
+      {
+        id: 2, name: 'B', description: null, threshold: 1,
+        members: [{ userId: 9, userKeyId: 3 }, { userId: 4, userKeyId: 1 }],
+      },
+      { id: 1, name: 'A', description: 'd', threshold: 1, members: [{ userId: 1, userKeyId: 1 }] },
+    ] as any);
+
+    const result = await service.previewReviewers({
+      transactionBytes: bytesOf(),
+      mirrorNetwork: '  TESTNET ',
+    });
+
+    expect(assignment.match).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { hederaId: '0.0.1', network: NETWORK, entityRole: EntityRole.FEE_PAYER },
+        { hederaId: '0.0.5', network: NETWORK, entityRole: EntityRole.ACCOUNT },
+      ]),
+      TransactionType.ACCOUNT_UPDATE,
+      NETWORK,
+      entityManager,
+    );
+    expect(result.groups.map(g => g.id)).toEqual([1, 2]);
+    expect(result.groups[1].members).toEqual([
+      { userId: 4, userKeyId: 1 },
+      { userId: 9, userKeyId: 3 },
+    ]);
+    expect(result.digest).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('returns an empty list and the empty digest when nothing matches', async () => {
+    assignment.match.mockResolvedValueOnce([]);
+
+    const result = await service.previewReviewers({ transactionBytes: bytesOf(), mirrorNetwork: NETWORK });
+
+    expect(result.groups).toEqual([]);
+    expect(result.digest).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('writes nothing', async () => {
+    assignment.match.mockResolvedValueOnce([]);
+
+    await service.previewReviewers({ transactionBytes: bytesOf(), mirrorNetwork: NETWORK });
+
+    expect(entityManager.save).not.toHaveBeenCalled();
+    expect(entityManager.transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects bytes that are not a transaction', async () => {
+    await expect(
+      service.previewReviewers({ transactionBytes: Buffer.from('not a transaction'), mirrorNetwork: NETWORK }),
+    ).rejects.toThrow(BadRequestException);
+    expect(assignment.match).not.toHaveBeenCalled();
   });
 });

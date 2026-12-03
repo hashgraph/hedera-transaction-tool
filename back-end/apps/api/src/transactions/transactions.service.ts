@@ -41,6 +41,7 @@ import {
 import {
   type NewSignerRow,
   EntityRole,
+  Role,
   Transaction,
   TransactionEntity,
   TransactionObserver,
@@ -85,9 +86,16 @@ import {
 
 import TransactionFactory from '@app/common/transaction-signature/model/transaction-factory';
 
-import { CreateTransactionDto, SignatureImportResultDto, UploadSignatureMapDto } from './dto';
+import {
+  CreateTransactionDto,
+  ReviewerPreviewDto,
+  ReviewerPreviewRequestDto,
+  SignatureImportResultDto,
+  UploadSignatureMapDto,
+} from './dto';
 
-import { ReviewerAssignmentService } from './reviewer-assignment.service';
+import { ReviewerAssignmentService, ReviewerDigestMismatchError } from './reviewer-assignment.service';
+import { CanonicalReviewerGroup, computeReviewerDigest, toCanonicalGroups } from './reviewer-digest';
 
 export enum CancelTransactionOutcome {
   CANCELED = 'CANCELED',
@@ -380,6 +388,32 @@ export class TransactionsService {
     return transaction;
   }
 
+  /* Previews which reviewer groups create would auto-assign. Uses the same decode and rule-match
+   * path as create (extractTransactionEntities + ReviewerAssignmentService.match) and writes nothing. */
+  async previewReviewers(dto: ReviewerPreviewRequestDto): Promise<ReviewerPreviewDto> {
+    const network = normalizeMirrorNetwork(dto.mirrorNetwork);
+
+    let sdkTransaction: SDKTransaction;
+    try {
+      sdkTransaction = SDKTransaction.fromBytes(dto.transactionBytes);
+    } catch {
+      throw new BadRequestException('Invalid transaction bytes');
+    }
+
+    const entities = this.extractTransactionEntities(sdkTransaction, network);
+    const type = getTransactionTypeEnumValue(sdkTransaction);
+
+    const matched = await this.reviewerAssignmentService.match(
+      entities,
+      type,
+      network,
+      this.entityManager,
+    );
+
+    const groups = toCanonicalGroups(matched);
+    return { groups, digest: computeReviewerDigest(groups) };
+  }
+
   async createTransactions(dtos: CreateTransactionDto[], user: User): Promise<Transaction[]> {
     if (dtos.length === 0) return [];
 
@@ -397,6 +431,8 @@ export class TransactionsService {
       const validatedData = await Promise.all(
         normalizedDtos.map(dto => this.validateAndPrepareTransaction(dto, user, client)),
       );
+
+      await this.validateReviewersAndObservers(normalizedDtos);
 
       // Batch check for existing transactions
       const transactionIds = validatedData.map(v => v.transactionId);
@@ -445,6 +481,8 @@ export class TransactionsService {
           }),
         );
 
+        const digestMismatches: { index: number; groups: CanonicalReviewerGroup[]; digest: string }[] = [];
+
         let saved: Transaction[];
         try {
           saved = await entityManager.save(Transaction, transactions);
@@ -467,16 +505,52 @@ export class TransactionsService {
             );
           }
 
-          const hasReviewers = await this.reviewerAssignmentService.assign(
-            tx.id,
-            data.type,
-            data.mirrorNetwork,
-            entityManager,
-          );
+          let hasReviewers: boolean;
+          try {
+            hasReviewers = await this.reviewerAssignmentService.assign(
+              tx.id,
+              data.type,
+              data.mirrorNetwork,
+              entityManager,
+              normalizedDtos[i].reviewerDigest,
+            );
+          } catch (error) {
+            if (!(error instanceof ReviewerDigestMismatchError)) throw error;
+            // Keep checking the remaining items so the client sees every stale preview at once.
+            digestMismatches.push({ index: i, groups: error.groups, digest: error.digest });
+            continue;
+          }
+
+          const { reviewers, observerUsers } = normalizedDtos[i];
+          if (reviewers) {
+            await this.reviewerAssignmentService.assignAdHoc(tx.id, reviewers, entityManager);
+            hasReviewers = true;
+          }
+
+          const observerRoles = new Map((observerUsers ?? []).map(o => [o.userId, o.role ?? Role.FULL]));
+          if (observerRoles.size > 0) {
+            await entityManager.save(
+              TransactionObserver,
+              [...observerRoles].map(([userId, role]) =>
+                entityManager.create(TransactionObserver, { userId, transactionId: tx.id, role }),
+              ),
+            );
+          }
+
           if (hasReviewers) {
             tx.status = TransactionStatus.READY_FOR_REVIEW;
             await entityManager.save(Transaction, tx);
           }
+        }
+
+        if (digestMismatches.length > 0) {
+          // Throwing inside the DB transaction rolls everything back: nothing was written.
+          throw new ConflictException({
+            statusCode: 409,
+            message: 'Reviewers changed since the preview. Review the updated lists and confirm.',
+            code: 'REVIEWERS_CHANGED',
+            mismatches: digestMismatches,
+          });
         }
 
         return saved;
@@ -501,7 +575,7 @@ export class TransactionsService {
       return savedTransactions;
     } catch (err) {
       // Preserve explicit BadRequestException, but annotate unexpected errors
-      if (err instanceof BadRequestException) throw err;
+      if (err instanceof BadRequestException || err instanceof ConflictException) throw err;
 
       const errorStack = err instanceof Error ? err.stack : null;
       const errorMessage = err instanceof Error ? err.message : String(err);
@@ -1129,6 +1203,70 @@ export class TransactionsService {
       seen.add(key);
       return true;
     });
+  }
+
+  /**
+   * Validates the ad-hoc reviewers and observers sent with create: no duplicate reviewers,
+   * threshold within the member count, every user exists, and every reviewer key is an
+   * active key of that same user (it signs their review attestation later).
+   *
+   * Duplicate reviewers are rejected (they would break the threshold semantics and the
+   * unique member index). An observer repeated with the same role is harmless and is
+   * deduplicated when created in createTransactions, as the old endpoint did; the same
+   * observer with different roles is ambiguous and rejected.
+   */
+  private async validateReviewersAndObservers(
+    dtos: Pick<CreateTransactionDto, 'reviewers' | 'observerUsers'>[],
+  ): Promise<void> {
+    const userIds = new Set<number>();
+    const keyIds = new Set<number>();
+
+    for (const { reviewers, observerUsers } of dtos) {
+      const observerRoles = new Map<number, Role>();
+      for (const { userId, role } of observerUsers ?? []) {
+        const resolved = role ?? Role.FULL;
+        const previous = observerRoles.get(userId);
+        if (previous !== undefined && previous !== resolved) {
+          throw new BadRequestException(ErrorCodes.OCR);
+        }
+        observerRoles.set(userId, resolved);
+        userIds.add(userId);
+      }
+      if (!reviewers) continue;
+
+      const reviewerIds = reviewers.members.map(m => m.userId);
+      if (new Set(reviewerIds).size !== reviewerIds.length) {
+        throw new BadRequestException(ErrorCodes.RGDM);
+      }
+      if (reviewers.threshold !== undefined && reviewers.threshold > reviewers.members.length) {
+        throw new BadRequestException(ErrorCodes.RGMT);
+      }
+      reviewers.members.forEach(m => {
+        userIds.add(m.userId);
+        keyIds.add(m.userKeyId);
+      });
+    }
+
+    if (userIds.size === 0) return;
+
+    const users = await this.entityManager.find(User, {
+      where: { id: In([...userIds]) },
+      select: { id: true },
+    });
+    if (users.length !== userIds.size) throw new BadRequestException(ErrorCodes.UNF);
+
+    if (keyIds.size === 0) return;
+
+    const keys = await this.entityManager.find(UserKey, {
+      where: { id: In([...keyIds]) },
+      select: { id: true, userId: true },
+    });
+    const ownerByKey = new Map(keys.map(k => [k.id, k.userId]));
+    for (const { reviewers } of dtos) {
+      for (const m of reviewers?.members ?? []) {
+        if (ownerByKey.get(m.userKeyId) !== m.userId) throw new BadRequestException(ErrorCodes.KNF);
+      }
+    }
   }
 
   /**
