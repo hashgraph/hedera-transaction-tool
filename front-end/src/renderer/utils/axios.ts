@@ -97,16 +97,12 @@ export function throwIfNoResponse(response?: AxiosResponse): asserts response is
 export class RequestError extends Error {
   readonly code?: ErrorCodes;
   readonly status?: number;
-  // Response body, kept only for 409 so callers can read what changed (e.g. the updated
-  // reviewer groups on REVIEWERS_CHANGED). Other statuses never carry it.
-  readonly data?: unknown;
 
-  constructor(message: string, code?: ErrorCodes, status?: number, data?: unknown) {
+  constructor(message: string, code?: ErrorCodes, status?: number) {
     super(message);
     this.name = 'RequestError';
     this.code = code;
     this.status = status;
-    this.data = data;
   }
 }
 
@@ -122,13 +118,11 @@ export const commonRequestHandler = async <T>(
     let message = defaultMessage;
     let code: ErrorCodes | undefined;
     let status: number | undefined;
-    let data: unknown;
 
     if (error instanceof AxiosError) {
       throwIfNoResponse(error.response);
 
       status = error.response.status;
-      if (status === 409) data = error.response.data;
 
       if (statusMessages?.[status]) {
         message = statusMessages[status]!;
@@ -142,7 +136,7 @@ export const commonRequestHandler = async <T>(
         message = 'Too many requests. Please try again later.';
       }
     }
-    throw new RequestError(message, code, status, data);
+    throw new RequestError(message, code, status);
   }
 };
 

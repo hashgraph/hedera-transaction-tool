@@ -93,32 +93,6 @@ describe('commonRequestHandler', () => {
   });
 });
 
-describe('commonRequestHandler response data on 409', () => {
-  test('keeps the response body on a 409 so callers can read what changed', async () => {
-    const { commonRequestHandler, RequestError } = await import('@renderer/utils/axios');
-    const body = { code: 'REVIEWERS_CHANGED', mismatches: [{ index: 0, groups: [], digest: 'd' }] };
-
-    const error = await commonRequestHandler(async () => {
-      throw createAxiosError(409, body);
-    }, 'Failed submit transaction').catch(e => e);
-
-    expect(error).toBeInstanceOf(RequestError);
-    expect(error.status).toBe(409);
-    expect(error.data).toEqual(body);
-  });
-
-  test.each([400, 401, 429, 500])('does not expose the response body for a %s', async status => {
-    const { commonRequestHandler } = await import('@renderer/utils/axios');
-
-    const error = await commonRequestHandler(async () => {
-      throw createAxiosError(status, { message: 'internal detail' });
-    }, 'Failed').catch(e => e);
-
-    expect(error.status).toBe(status);
-    expect(error.data).toBeUndefined();
-  });
-});
-
 describe('handleAxiosResponseError (426 interceptor handler)', () => {
   beforeEach(() => {
     localStorage.clear();
