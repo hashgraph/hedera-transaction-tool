@@ -41,8 +41,8 @@
     "@hiero-ledger/sdk": "catalog:",
     "@prisma/adapter-better-sqlite3": "7.10.1",
     "@prisma/client": "7.10.1",
-    "@vuepic/vue-datepicker": "14.0.0",
-    "@vueuse/core": "15.0.0",
+    "@vuepic/vue-datepicker": "14.1.0",
+    "@vueuse/core": "15.1.0",
     "argon2": "catalog:",
     "axios": "catalog:",
     "bcrypt": "catalog:",
@@ -63,7 +63,7 @@
     "shiki": "^4.6.0",
     "socket.io-client": "4.8.4",
     "unzipper": "0.12.5",
-    "vue-router": "5.5.1"
+    "vue-router": "5.5.3"
   },
   "devDependencies": {
     "@electron-toolkit/tsconfig": "2.0.0",
