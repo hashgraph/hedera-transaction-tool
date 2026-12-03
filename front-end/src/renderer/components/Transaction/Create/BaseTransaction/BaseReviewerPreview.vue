@@ -41,7 +41,7 @@ const effectiveThreshold = computed(() => adHocThreshold.value ?? adHocMembers.v
 
 const thresholdItems = computed(() =>
   Array.from({ length: adHocMembers.value.length }, (_, i) => ({
-    label: `${i + 1} of ${adHocMembers.value.length}`,
+    label: String(i + 1),
     value: i + 1,
   })),
 );
@@ -84,49 +84,66 @@ const handleThresholdSelect = (value: number) => {
     </p>
 
     <!-- Auto-matched groups: read-only, the creator cannot remove them -->
-    <ul class="list-group mb-3" data-testid="list-matched-groups">
-      <li
+    <div class="mb-3" data-testid="list-matched-groups">
+      <div
         v-for="group in groups"
         :key="group.id"
-        class="list-group-item"
+        class="reviewer-list-box mb-2"
         :data-testid="`card-matched-group-${group.id}`"
       >
-        <div class="d-flex align-items-center justify-content-between">
-          <span class="text-small text-bold">{{ group.name }}</span>
-          <span class="text-small text-secondary">
-            {{ group.threshold }} of {{ group.members.length }} must accept
+        <div
+          class="d-flex align-items-center gap-3 key-threshhold-bg reviewer-list-header px-3 py-2"
+        >
+          <span class="text-small text-semi-bold reviewer-group-name text-truncate">{{
+            group.name
+          }}</span>
+          <span
+            class="text-small text-secondary"
+            :data-testid="`text-matched-group-threshold-${group.id}`"
+          >
+            {{ group.threshold }} of {{ group.members.length }}
           </span>
         </div>
-        <ul class="list-unstyled mb-0 mt-1">
-          <li v-for="member in group.members" :key="member.userId" class="text-small text-secondary">
+        <ul class="list-group list-group-flush reviewer-list-body">
+          <li
+            v-for="member in group.members"
+            :key="member.userId"
+            class="list-group-item border-0 py-1 ps-4 text-small"
+          >
             {{ memberName(member.userId) }}
-            <span v-if="member.userId === creatorUserId" class="ms-1">(you)</span>
+            <span v-if="member.userId === creatorUserId" class="ms-1 text-secondary">(you)</span>
           </li>
         </ul>
-      </li>
-      <li
+      </div>
+      <div
         v-if="groups.length === 0 && adHocMembers.length === 0 && !pending && !failed"
-        class="list-group-item text-muted text-small"
+        class="text-muted text-small"
         data-testid="text-no-reviewers"
       >
         No reviewers are required for this transaction
-      </li>
-    </ul>
+      </div>
+    </div>
 
     <!-- Ad-hoc reviewers, on top of any matched groups -->
     <div class="reviewer-list-box">
       <div class="d-flex align-items-center gap-3 key-threshhold-bg reviewer-list-header px-3 py-2">
-        <span class="text-small text-semi-bold">Additional reviewers</span>
-        <AppSelect
-          v-if="adHocMembers.length > 0"
-          :value="effectiveThreshold"
-          :toggle-text="`${effectiveThreshold} of ${adHocMembers.length}`"
-          :items="thresholdItems"
-          size="small"
-          color="secondary"
-          data-testid="select-adhoc-threshold"
-          @update:value="handleThresholdSelect"
-        />
+        <span class="text-small text-semi-bold reviewer-group-name is-adhoc text-truncate"
+          >Additional reviewers</span
+        >
+        <div v-if="adHocMembers.length > 0" class="d-flex align-items-center gap-2">
+          <AppSelect
+            :value="effectiveThreshold"
+            :toggle-text="String(effectiveThreshold)"
+            :items="thresholdItems"
+            size="small"
+            toggler-icon
+            class="reviewer-threshold-select"
+            button-class="min-w-unset"
+            data-testid="select-adhoc-threshold"
+            @update:value="handleThresholdSelect"
+          />
+          <span class="text-secondary text-small">of {{ adHocMembers.length }}</span>
+        </div>
         <AppButton
           color="primary"
           size="small"

@@ -100,7 +100,7 @@ describe('BaseReviewerPreview.vue', () => {
 
       const card = wrapper.get('[data-testid="card-matched-group-7"]');
       expect(card.text()).toContain('Group 7');
-      expect(card.text()).toContain('2 of 2 must accept');
+      expect(card.text()).toContain('2 of 2');
       expect(card.text()).toContain('ann@org.test');
       expect(card.text()).toContain('bob@org.test');
     });
@@ -224,10 +224,10 @@ describe('BaseReviewerPreview.vue', () => {
     test('defaults the threshold to everyone and follows the member count', async () => {
       const wrapper = mountLinked({ adHocMembers: [member(2), member(3)], adHocThreshold: null });
 
-      expect(wrapper.get('[data-testid="select-adhoc-threshold"]').text()).toBe('2 of 2');
+      expect(wrapper.get('[data-testid="select-adhoc-threshold"]').text()).toBe('2');
 
       await wrapper.setProps({ adHocMembers: [member(2), member(3), member(4)] });
-      expect(wrapper.get('[data-testid="select-adhoc-threshold"]').text()).toBe('3 of 3');
+      expect(wrapper.get('[data-testid="select-adhoc-threshold"]').text()).toBe('3');
     });
 
     test('keeps an explicit threshold the creator chose', async () => {
@@ -236,7 +236,7 @@ describe('BaseReviewerPreview.vue', () => {
         adHocThreshold: 2,
       });
 
-      expect(wrapper.get('[data-testid="select-adhoc-threshold"]').text()).toBe('2 of 3');
+      expect(wrapper.get('[data-testid="select-adhoc-threshold"]').text()).toBe('2');
     });
 
     test('offers a threshold from 1 up to the member count', () => {
