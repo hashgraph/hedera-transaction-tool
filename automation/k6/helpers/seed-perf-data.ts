@@ -500,6 +500,19 @@ async function cleanupUserKeys(client: Client, userId: number): Promise<void> {
     console.log(`Deleted ${orphaned} non-seed transactions created by user ${userId}`);
   }
 
+  // Reviewer-group tables also reference user_key (ON DELETE NO ACTION). The perf user
+  // may have been added to groups / have change records from manual testing.
+  const userKeys = `SELECT id FROM user_key WHERE "userId" = $1`;
+  for (const table of ['reviewer_group_member', 'rule_change_record', 'group_change_record']) {
+    const r = await client.query(`DELETE FROM ${table} WHERE "userKeyId" IN (${userKeys})`, [userId]);
+    if (r.rowCount) console.log(`Deleted ${r.rowCount} ${table} rows for user ${userId}`);
+  }
+  // userKeyId is nullable here (set once the member signs); clear it rather than delete the row.
+  await client.query(
+    `UPDATE transaction_reviewer_list_member SET "userKeyId" = NULL WHERE "userKeyId" IN (${userKeys})`,
+    [userId],
+  );
+
   const keyResult = await client.query(
     `DELETE FROM user_key WHERE "userId" = $1`,
     [userId],
