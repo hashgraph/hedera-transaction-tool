@@ -121,7 +121,7 @@ overrides:
   "glob@>=9.0.0": "14.0.6"
   "effect": "3.22.1"
   "engine.io": "6.6.12"
-  "cross-spawn": "7.1.0"
+  "cross-spawn@<7.1.1": "7.1.2"
 
 # Refuse to resolve packages published fewer than 3 days ago (4320 minutes)
 # This blocks supply-chain attacks that race to publish malicious versions.
