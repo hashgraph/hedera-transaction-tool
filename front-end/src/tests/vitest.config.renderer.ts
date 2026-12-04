@@ -14,6 +14,9 @@ export default defineConfig({
   },
   test: {
     environment: 'happy-dom',
+    // Node 25+ exposes its own global `localStorage`, which is undefined without
+    // --localstorage-file and shadows the happy-dom one.
+    execArgv: ['--no-experimental-webstorage'],
     globals: true,
     setupFiles: ['src/tests/setup.ts'],
     include: ['src/tests/renderer/**/*.{test,spec}.{ts,js}'],

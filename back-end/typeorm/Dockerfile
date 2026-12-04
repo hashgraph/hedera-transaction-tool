@@ -1,4 +1,4 @@
-FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS builder
+FROM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS builder
 
 WORKDIR /usr/src/app
 
@@ -29,7 +29,7 @@ WORKDIR /usr/src/app/back-end
 RUN pnpm build:common && pnpm build:migrations
 
 # Production stage - minimal runtime image
-FROM node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+FROM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
 
 WORKDIR /usr/src/app
 

@@ -8,7 +8,7 @@ This folder contains automated test tooling for Hedera Transaction Tool:
 
 ## Prerequisites
 
-- Node.js `>= 24.22.3 <25`
+- Node.js `>= 26.14.0 <27`
 - `pnpm`
 - One of:
   - a built Hedera Transaction Tool executable (launch mode), or
