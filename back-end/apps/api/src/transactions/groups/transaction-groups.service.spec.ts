@@ -157,7 +157,7 @@ describe('TransactionGroupsService', () => {
       await expect(service.createTransactionGroup(userWithKeys, dto)).rejects.toThrow(BadRequestException);
     });
 
-    it('hands each item transaction to createTransactions untouched, including digest, reviewers and observers', async () => {
+    it('hands each item transaction to createTransactions untouched, including reviewers and observers', async () => {
       const itemTx = (name: string, extra: Record<string, unknown>) => ({
         name,
         description: 'Description',
@@ -168,7 +168,6 @@ describe('TransactionGroupsService', () => {
         ...extra,
       });
       const first = itemTx('First', {
-        reviewerDigest: 'digest-1',
         reviewers: { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 },
       });
       const second = itemTx('Second', { observerUsers: [{ userId: 5 }] });
@@ -188,7 +187,7 @@ describe('TransactionGroupsService', () => {
 
       await service.createTransactionGroup(userWithKeys, dto);
 
-      // Per-item digests and ad-hoc data must reach the create path as sent, in item order.
+      // Per-item ad-hoc data must reach the create path as sent, in item order.
       expect(transactionsService.createTransactions).toHaveBeenCalledWith([first, second], userWithKeys);
     });
 

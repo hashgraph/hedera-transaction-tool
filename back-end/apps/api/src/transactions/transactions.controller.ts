@@ -88,8 +88,8 @@ export class TransactionsController {
   @ApiOperation({
     summary: 'Preview reviewer groups for a transaction',
     description:
-      'Returns the reviewer groups that creating this transaction would auto-assign, plus an opaque ' +
-      'digest. Writes nothing. Send the digest as reviewerDigest on create to detect changes in between.',
+      'Returns the reviewer groups that creating this transaction would auto-assign. Informational ' +
+      'only: writes nothing, and the groups are matched again when the transaction is created.',
   })
   @ApiResponse({
     status: 201,

@@ -35,8 +35,7 @@ import {
 } from '@app/common';
 import { createTestPostgresDataSource } from '../../../../test-utils/postgres-test-db';
 
-import { ReviewerAssignmentService, ReviewerDigestMismatchError } from './reviewer-assignment.service';
-import { computeReviewerDigest, toCanonicalGroups } from './reviewer-digest';
+import { ReviewerAssignmentService } from './reviewer-assignment.service';
 import { TransactionsService } from './transactions.service';
 
 /**
@@ -44,7 +43,7 @@ import { TransactionsService } from './transactions.service';
  *
  * The unit spec mocks the EntityManager, so it never runs the real rule query
  * (hederaId IN, transactionType NULL-or-equal), soft-delete filtering, the members
- * relation load, or a rollback after a digest mismatch.
+ * relation load, or the ad-hoc deduplication query.
  */
 describe('ReviewerAssignmentService - Integration', () => {
   const NETWORK = 'testnet';
@@ -212,17 +211,13 @@ describe('ReviewerAssignmentService - Integration', () => {
   });
 
   describe('assign', () => {
-    it('snapshots matched groups into reviewer lists when the digest matches the preview', async () => {
+    it('snapshots matched groups into reviewer lists', async () => {
       const { group, members } = await createGroup('Finance', 2, 2);
       await createRule(group.id);
       const { tx } = await createTransaction();
 
-      // What the preview endpoint would have returned.
-      const previewed = await service.match(entities, TransactionType.ACCOUNT_CREATE, NETWORK, dataSource.manager);
-      const digest = computeReviewerDigest(toCanonicalGroups(previewed));
-
       const assigned = await dataSource.transaction(em =>
-        service.assign(tx.id, TransactionType.ACCOUNT_CREATE, NETWORK, em, digest),
+        service.assign(tx.id, TransactionType.ACCOUNT_CREATE, NETWORK, em),
       );
 
       expect(assigned).toBe(true);
@@ -232,34 +227,6 @@ describe('ReviewerAssignmentService - Integration', () => {
       expect(lists).toHaveLength(1);
       expect(lists[0]).toEqual(expect.objectContaining({ name: 'Finance', threshold: 2 }));
       expect(lists[0].members.map(m => m.userKeyId).sort()).toEqual(members.map(m => m.userKeyId).sort());
-    });
-
-    it('writes nothing and reports the new digest when the groups changed after the preview', async () => {
-      const { group } = await createGroup('Finance', 1, 1);
-      await createRule(group.id);
-      const { tx } = await createTransaction();
-      const stale = computeReviewerDigest([]); // preview happened before the rule existed
-
-      const error = await dataSource
-        .transaction(em => service.assign(tx.id, TransactionType.ACCOUNT_CREATE, NETWORK, em, stale))
-        .catch(e => e);
-
-      expect(error).toBeInstanceOf(ReviewerDigestMismatchError);
-      expect(error.groups.map((g: any) => g.id)).toEqual([group.id]);
-      expect(await dataSource.getRepository(TransactionReviewerList).count()).toBe(0);
-      expect(await dataSource.getRepository(TransactionReviewerListMember).count()).toBe(0);
-    });
-
-    it('is skipped (no check) when no digest is given', async () => {
-      const { group } = await createGroup('Finance', 1, 1);
-      await createRule(group.id);
-      const { tx } = await createTransaction();
-
-      const assigned = await dataSource.transaction(em =>
-        service.assign(tx.id, TransactionType.ACCOUNT_CREATE, NETWORK, em),
-      );
-
-      expect(assigned).toBe(true);
     });
   });
 
@@ -292,6 +259,50 @@ describe('ReviewerAssignmentService - Integration', () => {
         ['Finance', 1, 1],
         [null, 2, 2], // ad-hoc: unnamed, threshold defaults to every member
       ]);
+    });
+
+    it('drops ad-hoc reviewers already in an auto-matched list and keeps the rest', async () => {
+      const { group, members } = await createGroup('Finance', 1, 1);
+      await createRule(group.id);
+      const { tx } = await createTransaction();
+      const extra = await createUserWithKey();
+
+      const created = await dataSource.transaction(async em => {
+        await service.assign(tx.id, TransactionType.ACCOUNT_CREATE, NETWORK, em);
+        return service.assignAdHoc(
+          tx.id,
+          {
+            members: [
+              { userId: members[0].userId, userKeyId: members[0].userKeyId },
+              { userId: extra.user.id, userKeyId: extra.key.id },
+            ],
+          },
+          em,
+        );
+      });
+
+      expect(created).toBe(true);
+      const lists = await dataSource
+        .getRepository(TransactionReviewerList)
+        .find({ where: { transactionId: tx.id }, relations: { members: true }, order: { id: 'ASC' } });
+      expect(lists.map(l => [l.name, l.threshold, l.members.map(m => m.userId)])).toEqual([
+        ['Finance', 1, [members[0].userId]],
+        [null, 1, [extra.user.id]],
+      ]);
+    });
+
+    it('creates no ad-hoc list when every ad-hoc reviewer is already covered', async () => {
+      const { group, members } = await createGroup('Finance', 1, 1);
+      await createRule(group.id);
+      const { tx } = await createTransaction();
+
+      const created = await dataSource.transaction(async em => {
+        await service.assign(tx.id, TransactionType.ACCOUNT_CREATE, NETWORK, em);
+        return service.assignAdHoc(tx.id, { members }, em);
+      });
+
+      expect(created).toBe(false);
+      expect(await dataSource.getRepository(TransactionReviewerList).count({ where: { transactionId: tx.id } })).toBe(1);
     });
 
     it('rejects a member whose key does not exist (foreign key)', async () => {
@@ -360,14 +371,13 @@ describe('ReviewerAssignmentService - Integration', () => {
       expect(result.groups[0].members.map(m => m.userKeyId).sort()).toEqual(members.map(m => m.userKeyId).sort());
     });
 
-    it('returns nothing, with the empty digest, when no rule touches the transaction', async () => {
+    it('returns nothing when no rule touches the transaction', async () => {
       const { group } = await createGroup('Finance', 1, 1);
       await createRule(group.id, { hederaId: '0.0.5' });
 
       const result = await preview(accountUpdate('0.0.77'));
 
       expect(result.groups).toEqual([]);
-      expect(result.digest).toBe(computeReviewerDigest([]));
     });
 
     it('honors the rule entity role: a receiver is not matched by a sender rule', async () => {
@@ -392,28 +402,6 @@ describe('ReviewerAssignmentService - Integration', () => {
 
       expect((await preview(accountUpdate('0.0.5'), '  TESTNET ')).groups).toHaveLength(1);
       expect((await preview(accountUpdate('0.0.5'), 'mainnet')).groups).toEqual([]);
-    });
-
-    it('produces the digest that create accepts for the same transaction, and rejects it once a group changes', async () => {
-      const { group } = await createGroup('Finance', 1, 1);
-      await createRule(group.id, { hederaId: '0.0.5', entityRole: EntityRole.ACCOUNT });
-      const { digest } = await preview(accountUpdate('0.0.5'));
-
-      // What create persists for this transaction (fee payer + the updated account).
-      const { tx } = await createTransaction();
-      await dataSource
-        .getRepository(TransactionEntity)
-        .save({ transactionId: tx.id, hederaId: '0.0.5', network: NETWORK, entityRole: EntityRole.ACCOUNT });
-
-      await dataSource.getRepository(ReviewerGroup).update(group.id, { threshold: 1, name: 'Finance renamed' });
-      await expect(
-        dataSource.transaction(em => service.assign(tx.id, TransactionType.ACCOUNT_UPDATE, NETWORK, em, digest)),
-      ).rejects.toBeInstanceOf(ReviewerDigestMismatchError);
-
-      await dataSource.getRepository(ReviewerGroup).update(group.id, { name: 'Finance' });
-      await expect(
-        dataSource.transaction(em => service.assign(tx.id, TransactionType.ACCOUNT_UPDATE, NETWORK, em, digest)),
-      ).resolves.toBe(true);
     });
 
     it('writes nothing', async () => {

@@ -57,17 +57,6 @@ export class CreateTransactionDto {
 
   @ApiProperty({
     required: false,
-    description:
-      'Digest returned by POST /transactions/reviewer-preview. If the auto-matched reviewer ' +
-      'groups differ from it at create time, nothing is written and 409 is returned with the ' +
-      'current groups and digest. Omit to skip the check.',
-  })
-  @IsOptional()
-  @IsString()
-  reviewerDigest?: string;
-
-  @ApiProperty({
-    required: false,
     description: 'Ad-hoc reviewers added on top of any auto-matched reviewer groups.',
   })
   @IsOptional()
