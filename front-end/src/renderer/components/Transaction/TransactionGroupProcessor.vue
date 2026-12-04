@@ -347,10 +347,12 @@ async function sendSignedTransactionsToOrganization() {
           user.selectedOrganization.userKeys.find(k => k.publicKey === keyToSignWith)?.id || -1,
         isManual: blocksManual ? false : (groupItem.isManual ?? false),
         // With the reviewer feature on, observers and reviewers are sent in the create request.
-        ...(FEATURE_REVIEWER_ENABLED && {
-          reviewers: groupItem.adHocReviewers ?? undefined,
-          observerUsers: (groupItem.observers ?? []).map(userId => ({ userId })),
-        }),
+        ...(FEATURE_REVIEWER_ENABLED
+          ? {
+              reviewers: groupItem.adHocReviewers ?? undefined,
+              observerUsers: (groupItem.observers ?? []).map(userId => ({ userId })),
+            }
+          : {}),
       },
     });
   }

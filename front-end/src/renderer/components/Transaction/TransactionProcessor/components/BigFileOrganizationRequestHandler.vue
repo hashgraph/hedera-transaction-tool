@@ -212,10 +212,12 @@ async function submitGroup(groupItems: GroupItem[], signature: string[], keyToSi
         signature: signature[i],
         creatorKeyId:
           user.selectedOrganization.userKeys.find(k => k.publicKey === keyToSignWith)?.id || -1,
-        ...(FEATURE_REVIEWER_ENABLED && {
-          reviewers: groupItem.adHocReviewers ?? undefined,
-          observerUsers: props.observers.map(userId => ({ userId })),
-        }),
+        ...(FEATURE_REVIEWER_ENABLED
+          ? {
+              reviewers: groupItem.adHocReviewers ?? undefined,
+              observerUsers: props.observers.map(userId => ({ userId })),
+            }
+          : {}),
       },
     });
   }

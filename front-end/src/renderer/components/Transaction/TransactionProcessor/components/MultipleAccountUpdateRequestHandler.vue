@@ -307,10 +307,12 @@ async function submitGroup(
         creatorKeyId:
           user.selectedOrganization.userKeys.find(k => k.publicKey === keyToSignWith)?.id || -1,
         // With the reviewer feature on, observers are sent in the create request itself.
-        ...(FEATURE_REVIEWER_ENABLED && {
-          reviewers: groupItem.adHocReviewers ?? undefined,
-          observerUsers: props.observers.map(userId => ({ userId })),
-        }),
+        ...(FEATURE_REVIEWER_ENABLED
+          ? {
+              reviewers: groupItem.adHocReviewers ?? undefined,
+              observerUsers: props.observers.map(userId => ({ userId })),
+            }
+          : {}),
       },
     });
   }
