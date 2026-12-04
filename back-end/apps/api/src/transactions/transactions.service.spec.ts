@@ -82,7 +82,7 @@ import {
 } from '@entities';
 
 import { CancelTransactionOutcome, TransactionsService } from './transactions.service';
-import { ReviewerAssignmentService, ReviewerDigestMismatchError } from './reviewer-assignment.service';
+import { ReviewerAssignmentService } from './reviewer-assignment.service';
 import { CreateTransactionDto } from './dto';
 
 jest.mock(`@app/common/utils`, () => {
@@ -940,7 +940,7 @@ describe('TransactionsService', () => {
       client.close();
     });
 
-    describe('reviewer digest, ad-hoc reviewers and observers', () => {
+    describe('ad-hoc reviewers and observers', () => {
       const makeDto = (overrides: Partial<CreateTransactionDto> = {}, accountId = '0.0.1'): CreateTransactionDto => {
         const sdkTransaction = new AccountCreateTransaction().setTransactionId(
           new TransactionId(AccountId.fromString(accountId), Timestamp.fromDate(new Date())),
@@ -969,89 +969,13 @@ describe('TransactionsService', () => {
         jest.mocked(getClientFromNetwork).mockResolvedValue(client);
         transactionsRepo.create.mockImplementation(((input: DeepPartial<Transaction>) => ({ ...input })) as any);
         reviewerAssignmentService.assign.mockResolvedValue(false);
+        reviewerAssignmentService.assignAdHoc.mockResolvedValue(true);
       };
 
       const savedWith = (entity: unknown) =>
         (saveMock.mock.calls as any[]).filter(([e]) => e === entity);
 
       afterEach(() => client?.close());
-
-      it('passes the digest to reviewer assignment', async () => {
-        arrange();
-        await service.createTransaction(makeDto({ reviewerDigest: 'abc' }), user as User);
-
-        expect(reviewerAssignmentService.assign).toHaveBeenCalledWith(
-          expect.any(Number), undefined, 'testnet', transactionEntityManger, 'abc',
-        );
-      });
-
-      it('skips the digest check when none is sent', async () => {
-        arrange();
-        await service.createTransaction(makeDto(), user as User);
-
-        expect(reviewerAssignmentService.assign).toHaveBeenCalledWith(
-          expect.any(Number), undefined, 'testnet', transactionEntityManger, undefined,
-        );
-      });
-
-      it('throws 409 with the current groups and digest on a digest mismatch, writing nothing further', async () => {
-        arrange();
-        const groups = [{ id: 1, name: 'G', description: null, threshold: 1, members: [] }];
-        entityManager.find
-          .mockResolvedValueOnce([{ id: 2 }, { id: 3 }] as any) // users
-          .mockResolvedValueOnce([{ id: 20, userId: 2 }] as any); // keys
-        reviewerAssignmentService.assign.mockRejectedValueOnce(new ReviewerDigestMismatchError(groups, 'new'));
-
-        const error = await service
-          .createTransaction(
-            makeDto({
-              reviewerDigest: 'old',
-              reviewers: { members: [{ userId: 2, userKeyId: 20 }] },
-              observerUsers: [{ userId: 3 }],
-            }),
-            user as User,
-          )
-          .catch(e => e);
-
-        expect(error).toBeInstanceOf(ConflictException);
-        expect(error.getResponse()).toEqual(
-          expect.objectContaining({
-            statusCode: 409,
-            code: 'REVIEWERS_CHANGED',
-            mismatches: [{ index: 0, groups, digest: 'new' }],
-          }),
-        );
-        expect(reviewerAssignmentService.assignAdHoc).not.toHaveBeenCalled();
-        expect(savedWith(TransactionObserver)).toHaveLength(0);
-        expect(
-          (saveMock.mock.calls as any[]).some(([e, d]) => e === Transaction && d?.status === TransactionStatus.READY_FOR_REVIEW),
-        ).toBe(false);
-      });
-
-      it('reports every stale item in a batch', async () => {
-        arrange();
-        reviewerAssignmentService.assign
-          .mockRejectedValueOnce(new ReviewerDigestMismatchError([], 'd0'))
-          .mockResolvedValueOnce(false)
-          .mockRejectedValueOnce(new ReviewerDigestMismatchError([], 'd2'));
-
-        const error = await service
-          .createTransactions(
-            [
-              makeDto({ reviewerDigest: 'x' }, '0.0.1'),
-              makeDto({ reviewerDigest: 'y' }, '0.0.2'),
-              makeDto({ reviewerDigest: 'z' }, '0.0.3'),
-            ],
-            user as User,
-          )
-          .catch(e => e);
-
-        expect(error).toBeInstanceOf(ConflictException);
-        expect(error.getResponse().mismatches.map((m: any) => [m.index, m.digest])).toEqual([
-          [0, 'd0'],
-          [2, 'd2'],
-        ]);
-      });
 
       it('applies ad-hoc reviewers and observers only to the item that sent them', async () => {
         arrange();
@@ -1096,15 +1020,6 @@ describe('TransactionsService', () => {
         expect(saveMock).not.toHaveBeenCalled();
       });
 
-      it('does not swallow other reviewer assignment errors as a 409', async () => {
-        arrange();
-        reviewerAssignmentService.assign.mockRejectedValueOnce(new Error('boom'));
-
-        const error = await service.createTransaction(makeDto({ reviewerDigest: 'x' }), user as User).catch(e => e);
-
-        expect(error).toBeInstanceOf(BadRequestException);
-      });
-
       it('creates the ad-hoc reviewer list and moves to READY_FOR_REVIEW even with no auto-matched group', async () => {
         arrange();
         entityManager.find
@@ -1120,6 +1035,39 @@ describe('TransactionsService', () => {
         expect(
           (saveMock.mock.calls as any[]).some(([e, d]) => e === Transaction && d?.status === TransactionStatus.READY_FOR_REVIEW),
         ).toBe(true);
+      });
+
+      it('does not move to READY_FOR_REVIEW when every ad-hoc reviewer was deduplicated away and no group matched', async () => {
+        arrange();
+        entityManager.find
+          .mockResolvedValueOnce([{ id: 2 }] as any) // users
+          .mockResolvedValueOnce([{ id: 20, userId: 2 }] as any); // keys
+        reviewerAssignmentService.assignAdHoc.mockResolvedValueOnce(false);
+
+        await service.createTransaction(
+          makeDto({ reviewers: { members: [{ userId: 2, userKeyId: 20 }] } }),
+          user as User,
+        );
+
+        expect(
+          (saveMock.mock.calls as any[]).some(([e, d]) => e === Transaction && d?.status === TransactionStatus.READY_FOR_REVIEW),
+        ).toBe(false);
+      });
+
+      it('assigns matched groups before ad-hoc reviewers so ad-hoc can be deduplicated', async () => {
+        arrange();
+        entityManager.find
+          .mockResolvedValueOnce([{ id: 2 }] as any)
+          .mockResolvedValueOnce([{ id: 20, userId: 2 }] as any);
+
+        await service.createTransaction(
+          makeDto({ reviewers: { members: [{ userId: 2, userKeyId: 20 }] } }),
+          user as User,
+        );
+
+        expect(reviewerAssignmentService.assign.mock.invocationCallOrder[0]).toBeLessThan(
+          reviewerAssignmentService.assignAdHoc.mock.invocationCallOrder[0],
+        );
       });
 
       it('creates observers in the same transaction, defaulting the role to FULL', async () => {
@@ -3595,7 +3543,7 @@ describe('TransactionsService.previewReviewers', () => {
         .toBytes(),
     );
 
-  it('matches using the decoded entities and type, and returns canonical groups with a digest', async () => {
+  it('matches using the decoded entities and type, and returns canonical groups', async () => {
     assignment.match.mockResolvedValueOnce([
       {
         id: 2, name: 'B', description: null, threshold: 1,
@@ -3623,16 +3571,14 @@ describe('TransactionsService.previewReviewers', () => {
       { userId: 4, userKeyId: 1 },
       { userId: 9, userKeyId: 3 },
     ]);
-    expect(result.digest).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('returns an empty list and the empty digest when nothing matches', async () => {
+  it('returns an empty list when nothing matches', async () => {
     assignment.match.mockResolvedValueOnce([]);
 
     const result = await service.previewReviewers({ transactionBytes: bytesOf(), mirrorNetwork: NETWORK });
 
     expect(result.groups).toEqual([]);
-    expect(result.digest).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('writes nothing', async () => {

@@ -1,4 +1,4 @@
-import type { ITransaction } from '@shared/interfaces';
+import type { IAdHocReviewers, ITransaction } from '@shared/interfaces';
 import axios from 'axios';
 import { axiosWithCredentials, commonRequestHandler } from '@renderer/utils';
 import { cancelTransaction } from './transaction';
@@ -6,7 +6,11 @@ import { cancelGroupFallback } from './cancelGroupFallback';
 
 export interface ApiGroupItem {
   seq: number;
-  transaction: Partial<ITransaction>;
+  transaction: Partial<ITransaction> & {
+    // Only sent when the reviewer feature is on; see CreateTransactionDto on the back-end.
+    reviewers?: IAdHocReviewers;
+    observerUsers?: { userId: number; role?: 'STATUS' | 'FULL' }[];
+  };
 }
 
 export interface IGroupItem {

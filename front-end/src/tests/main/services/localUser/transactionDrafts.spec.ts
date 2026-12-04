@@ -53,6 +53,8 @@ describe('Services Local User Public Keys Linked', () => {
         details: '',
         type: 'type1',
         submitManually: false,
+        observers: null,
+        adHocReviewers: null,
       };
 
       prisma.transactionDraft.findFirst.mockResolvedValue(draft);

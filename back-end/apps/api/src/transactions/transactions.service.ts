@@ -94,8 +94,8 @@ import {
   UploadSignatureMapDto,
 } from './dto';
 
-import { ReviewerAssignmentService, ReviewerDigestMismatchError } from './reviewer-assignment.service';
-import { CanonicalReviewerGroup, computeReviewerDigest, toCanonicalGroups } from './reviewer-digest';
+import { ReviewerAssignmentService } from './reviewer-assignment.service';
+import { toCanonicalGroups } from './reviewer-canonical-groups';
 
 export enum CancelTransactionOutcome {
   CANCELED = 'CANCELED',
@@ -410,8 +410,7 @@ export class TransactionsService {
       this.entityManager,
     );
 
-    const groups = toCanonicalGroups(matched);
-    return { groups, digest: computeReviewerDigest(groups) };
+    return { groups: toCanonicalGroups(matched) };
   }
 
   async createTransactions(dtos: CreateTransactionDto[], user: User): Promise<Transaction[]> {
@@ -481,8 +480,6 @@ export class TransactionsService {
           }),
         );
 
-        const digestMismatches: { index: number; groups: CanonicalReviewerGroup[]; digest: string }[] = [];
-
         let saved: Transaction[];
         try {
           saved = await entityManager.save(Transaction, transactions);
@@ -505,26 +502,22 @@ export class TransactionsService {
             );
           }
 
-          let hasReviewers: boolean;
-          try {
-            hasReviewers = await this.reviewerAssignmentService.assign(
-              tx.id,
-              data.type,
-              data.mirrorNetwork,
-              entityManager,
-              normalizedDtos[i].reviewerDigest,
-            );
-          } catch (error) {
-            if (!(error instanceof ReviewerDigestMismatchError)) throw error;
-            // Keep checking the remaining items so the client sees every stale preview at once.
-            digestMismatches.push({ index: i, groups: error.groups, digest: error.digest });
-            continue;
-          }
+          let hasReviewers = await this.reviewerAssignmentService.assign(
+            tx.id,
+            data.type,
+            data.mirrorNetwork,
+            entityManager,
+          );
 
+          // After assign(), so ad-hoc reviewers already in a matched group are deduplicated
           const { reviewers, observerUsers } = normalizedDtos[i];
           if (reviewers) {
-            await this.reviewerAssignmentService.assignAdHoc(tx.id, reviewers, entityManager);
-            hasReviewers = true;
+            const createdAdHoc = await this.reviewerAssignmentService.assignAdHoc(
+              tx.id,
+              reviewers,
+              entityManager,
+            );
+            hasReviewers = hasReviewers || createdAdHoc;
           }
 
           const observerRoles = new Map((observerUsers ?? []).map(o => [o.userId, o.role ?? Role.FULL]));
@@ -541,16 +534,6 @@ export class TransactionsService {
             tx.status = TransactionStatus.READY_FOR_REVIEW;
             await entityManager.save(Transaction, tx);
           }
-        }
-
-        if (digestMismatches.length > 0) {
-          // Throwing inside the DB transaction rolls everything back: nothing was written.
-          throw new ConflictException({
-            statusCode: 409,
-            message: 'Reviewers changed since the preview. Review the updated lists and confirm.',
-            code: 'REVIEWERS_CHANGED',
-            mismatches: digestMismatches,
-          });
         }
 
         return saved;
@@ -575,7 +558,7 @@ export class TransactionsService {
       return savedTransactions;
     } catch (err) {
       // Preserve explicit BadRequestException, but annotate unexpected errors
-      if (err instanceof BadRequestException || err instanceof ConflictException) throw err;
+      if (err instanceof BadRequestException) throw err;
 
       const errorStack = err instanceof Error ? err.stack : null;
       const errorMessage = err instanceof Error ? err.message : String(err);

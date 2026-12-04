@@ -1466,6 +1466,9 @@ textarea.form-control {
 
 .reviewer-list-header {
   flex-shrink: 0;
+  // The additional-reviewers header is taller because of its select and button; keep the
+  // matched-group headers (text only) the same height. Tune this if they drift apart.
+  min-height: 2.9rem;
 }
 
 // Overrides list-group's own bg custom property (set inline on this element by
@@ -1498,4 +1501,20 @@ tr.reviewer-rule-row-pending-delete td {
   @media (prefers-color-scheme: dark) {
     background-color: $error-900;
   }
+}
+
+// Fixed-width title column so the "x of y" thresholds line up across the reviewer headers. The
+// additional-reviewers title is narrower on purpose so its select sits left of that column
+// instead of looking pushed out by the select's own padding.
+.reviewer-group-name {
+  flex: 0 0 25ch;
+
+  &.is-adhoc {
+    flex-basis: calc(25ch - 2rem);
+  }
+}
+
+// Let the threshold dropdown's popup shrink to its (short) number options instead of bootstrap's 10rem minimum.
+.reviewer-threshold-select .dropdown-menu {
+  min-width: 0;
 }

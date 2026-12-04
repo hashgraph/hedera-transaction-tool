@@ -73,7 +73,7 @@ describe('BaseGroupHandler.vue', () => {
       '0.0.2',
       new Date(),
       [],
-      [],
+      null,
       true,
     );
 
@@ -93,7 +93,7 @@ describe('BaseGroupHandler.vue', () => {
       '0.0.2',
       new Date(),
       [],
-      [],
+      null,
       false,
     );
 
@@ -124,5 +124,42 @@ describe('BaseGroupHandler.vue', () => {
     const wrapper = mountHandler();
 
     expect(wrapper.emitted('fetchedIsManual')).toBeUndefined();
+  });
+
+  test('stores the ad-hoc reviewers on the group item', () => {
+    const adHoc = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+    const wrapper = mountHandler();
+
+    (wrapper.vm as { addGroupItem: (...args: unknown[]) => void }).addGroupItem(
+      'description',
+      '0.0.2',
+      new Date(),
+      [5],
+      adHoc,
+      false,
+    );
+
+    expect(mocks.groupStore.addGroupItem).toHaveBeenCalledWith(
+      expect.objectContaining({ observers: [5], adHocReviewers: adHoc }),
+    );
+  });
+
+  test('emits fetchedAdHocReviewers with the existing item reviewers when editing', () => {
+    const adHoc = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+    mocks.route.query = { groupIndex: '0' };
+    mocks.groupStore.groupItems = [{ adHocReviewers: adHoc }] as never;
+
+    const wrapper = mountHandler();
+
+    expect(wrapper.emitted('fetchedAdHocReviewers')).toEqual([[adHoc]]);
+  });
+
+  test('emits fetchedAdHocReviewers with null when the existing item has none', () => {
+    mocks.route.query = { groupIndex: '0' };
+    mocks.groupStore.groupItems = [{}];
+
+    const wrapper = mountHandler();
+
+    expect(wrapper.emitted('fetchedAdHocReviewers')).toEqual([[null]]);
   });
 });
