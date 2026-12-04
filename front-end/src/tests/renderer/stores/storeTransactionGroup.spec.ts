@@ -62,7 +62,6 @@ function createGroupItem(overrides: Partial<RenderedGroupItem> = {}): RenderedGr
     seq: '0',
     keyList: [],
     observers: [],
-    approvers: [],
     payerAccountId: '0.0.1',
     validStart: new Date(1000),
     description: 'test',
@@ -473,6 +472,17 @@ describe('useTransactionGroupStore', () => {
       expect(store.groupItems[1].description).toBe('original');
       expect(store.groupItems[1].seq).toBe('1');
       expect(store.groupItems[1].validStart.getTime()).toBe(1001);
+    });
+
+    test('copies the ad-hoc reviewers to the duplicate', () => {
+      const adHocReviewers = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+      store.groupItems.push(
+        createGroupItem({ seq: '0', adHocReviewers }),
+      );
+
+      store.duplicateGroupItem(0);
+
+      expect(store.groupItems[1].adHocReviewers).toEqual(adHocReviewers);
     });
 
     test('should bump past existing timestamps when duplicating', () => {

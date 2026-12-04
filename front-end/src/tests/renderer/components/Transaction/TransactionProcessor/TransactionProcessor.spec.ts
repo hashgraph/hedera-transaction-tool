@@ -64,28 +64,36 @@ vi.mock(
 vi.mock(
   '@renderer/components/Transaction/TransactionProcessor/components/MultipleAccountUpdateRequestHandler.vue',
   () => ({
-    default: stubHandler('MultipleAccountUpdateRequestHandler', [
-      'transaction:sign:begin',
-      'transaction:sign:success',
-      'transaction:sign:fail',
-      'transaction:executed',
-      'transaction:stored',
-      'transaction:group:submit:success',
-      'transaction:group:submit:fail',
-      'loading:begin',
-      'loading:end',
-    ]),
+    default: stubHandler(
+      'MultipleAccountUpdateRequestHandler',
+      [
+        'transaction:sign:begin',
+        'transaction:sign:success',
+        'transaction:sign:fail',
+        'transaction:executed',
+        'transaction:stored',
+        'transaction:group:submit:success',
+        'transaction:group:submit:fail',
+        'loading:begin',
+        'loading:end',
+      ],
+      { props: ['observers', 'adHocReviewers'] },
+    ),
   }),
 );
 vi.mock(
   '@renderer/components/Transaction/TransactionProcessor/components/BigFileOrganizationRequestHandler.vue',
   () => ({
-    default: stubHandler('BigFileOrganizationRequestHandler', [
-      'transaction:group:submit:success',
-      'transaction:group:submit:fail',
-      'loading:begin',
-      'loading:end',
-    ]),
+    default: stubHandler(
+      'BigFileOrganizationRequestHandler',
+      [
+        'transaction:group:submit:success',
+        'transaction:group:submit:fail',
+        'loading:begin',
+        'loading:end',
+      ],
+      { props: ['observers', 'adHocReviewers'] },
+    ),
   }),
 );
 vi.mock(
@@ -108,11 +116,10 @@ vi.mock(
       [
         'transaction:submit:success',
         'transaction:submit:fail',
-        'transaction:reviewers:changed',
         'loading:begin',
         'loading:end',
       ],
-      { props: ['observers', 'approvers', 'reviewerDigest', 'adHocReviewers'] },
+      { props: ['observers', 'adHocReviewers'] },
     ),
   }),
 );
@@ -195,89 +202,49 @@ describe('TransactionProcessor.vue', () => {
     });
   });
 
-  describe('reviewer data for create', () => {
-    const org = (wrapper: ReturnType<typeof mountProcessor>) =>
-      wrapper.findComponent({ name: 'OrganizationRequestHandler' });
+  describe('ad-hoc reviewers for create', () => {
     const adHoc = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
     const request = {} as never;
+    const processOf = (wrapper: ReturnType<typeof mountProcessor>) =>
+      (wrapper.vm as unknown as { process: (...a: unknown[]) => Promise<void> }).process;
+    const handlerProps = (wrapper: ReturnType<typeof mountProcessor>, name: string) =>
+      wrapper.findComponent({ name }).props();
 
-    test('passes the digest and ad-hoc reviewers to the organization handler, with the observers', async () => {
+    test.each([
+      'OrganizationRequestHandler',
+      'BigFileOrganizationRequestHandler',
+      'MultipleAccountUpdateRequestHandler',
+    ])('passes the observers and ad-hoc reviewers to %s', async name => {
       const wrapper = mountProcessor();
 
-      await (wrapper.vm as unknown as { process: (...a: unknown[]) => Promise<void> }).process(
-        request,
-        [5],
-        [],
-        { digest: 'digest-1', adHoc },
+      await processOf(wrapper)(request, [5], adHoc);
+
+      expect(handlerProps(wrapper, name)).toEqual(
+        expect.objectContaining({ observers: [5], adHocReviewers: adHoc }),
       );
-
-      expect(org(wrapper).props()).toEqual(
-        expect.objectContaining({ observers: [5], reviewerDigest: 'digest-1', adHocReviewers: adHoc }),
-      );
     });
 
-    test('passes nothing when no reviewer options are given', async () => {
+    test('passes nothing when no reviewers are given', async () => {
       const wrapper = mountProcessor();
 
-      await (wrapper.vm as unknown as { process: (...a: unknown[]) => Promise<void> }).process(request);
+      await processOf(wrapper)(request);
 
-      expect(org(wrapper).props('reviewerDigest')).toBeNull();
-      expect(org(wrapper).props('adHocReviewers')).toBeNull();
+      expect(handlerProps(wrapper, 'OrganizationRequestHandler').adHocReviewers).toBeNull();
     });
 
-    test('does not carry one submission\'s digest into the next', async () => {
+    test('does not carry one submission\'s reviewers into the next', async () => {
       const wrapper = mountProcessor();
-      const vm = wrapper.vm as unknown as { process: (...a: unknown[]) => Promise<void> };
-      await vm.process(request, [], [], { digest: 'old', adHoc });
+      await processOf(wrapper)(request, [], adHoc);
 
-      await vm.process(request, [], []);
+      await processOf(wrapper)(request, []);
 
-      expect(org(wrapper).props('reviewerDigest')).toBeNull();
-      expect(org(wrapper).props('adHocReviewers')).toBeNull();
-    });
-  });
-
-  describe('reviewers changed on create (409)', () => {
-    const response = {
-      statusCode: 409,
-      code: 'REVIEWERS_CHANGED',
-      mismatches: [{ index: 0, digest: 'fresh', groups: [] }],
-    };
-
-    test('closes the confirm modal and tells the form what changed, without toasting an error', () => {
-      const onReviewersChanged = vi.fn();
-      const wrapper = mountProcessor({ onReviewersChanged });
-
-      wrapper
-        .findComponent({ name: 'OrganizationRequestHandler' })
-        .vm.$emit('transaction:reviewers:changed', response);
-
-      expect(confirmSetShowMock).toHaveBeenLastCalledWith(false);
-      expect(onReviewersChanged).toHaveBeenCalledWith(response);
-      expect(toastErrorMock).not.toHaveBeenCalled();
-    });
-
-    test('stops the loading state so the form is usable again', async () => {
-      const wrapper = mountProcessor({ onReviewersChanged: vi.fn() });
-      const org = wrapper.findComponent({ name: 'OrganizationRequestHandler' });
-      org.vm.$emit('loading:begin');
-      await wrapper.vm.$nextTick();
-      expect(wrapper.findComponent({ name: 'ConfirmTransactionHandler' }).props('loading')).toBe(true);
-
-      org.vm.$emit('transaction:reviewers:changed', response);
-      await wrapper.vm.$nextTick();
-
-      expect(wrapper.findComponent({ name: 'ConfirmTransactionHandler' }).props('loading')).toBe(false);
-    });
-
-    test('is harmless when nothing is listening', () => {
-      const wrapper = mountProcessor();
-
-      expect(() =>
-        wrapper
-          .findComponent({ name: 'OrganizationRequestHandler' })
-          .vm.$emit('transaction:reviewers:changed', response),
-      ).not.toThrow();
+      for (const name of [
+        'OrganizationRequestHandler',
+        'BigFileOrganizationRequestHandler',
+        'MultipleAccountUpdateRequestHandler',
+      ]) {
+        expect(handlerProps(wrapper, name).adHocReviewers).toBeNull();
+      }
     });
   });
 });

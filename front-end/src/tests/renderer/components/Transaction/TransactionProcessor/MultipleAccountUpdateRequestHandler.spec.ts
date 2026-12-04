@@ -5,9 +5,20 @@ import { setActivePinia, createPinia } from 'pinia';
 import { AccountId, Hbar, PrivateKey, Transaction } from '@hiero-ledger/sdk';
 
 const mocks = vi.hoisted(() => ({
+  flags: { reviewer: false },
   sign: vi.fn(),
   freeze: vi.fn(),
 }));
+
+vi.mock('@shared/constants', async importOriginal => {
+  const actual = await importOriginal<typeof import('@shared/constants')>();
+  return {
+    ...actual,
+    get FEATURE_REVIEWER_ENABLED() {
+      return mocks.flags.reviewer;
+    },
+  };
+});
 
 vi.mock('@renderer/composables/usePersonalPassword', () => ({
   default: vi.fn(() => ({
@@ -30,7 +41,6 @@ vi.mock('@renderer/services/organization', () => ({
   submitTransactionGroup: vi.fn(),
   getTransactionGroupById: vi.fn().mockResolvedValue({ groupItems: [] }),
   addObservers: vi.fn().mockResolvedValue(undefined),
-  addApprovers: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@renderer/services/transactionService', () => ({ freeze: mocks.freeze }));
@@ -95,11 +105,12 @@ describe('MultipleAccountUpdateRequestHandler.vue', () => {
     submitGroupMock.mockReset().mockResolvedValue({ id: 5 } as never);
     mocks.sign.mockReset().mockImplementation((bytes: Uint8Array) => new Uint8Array([bytes[0]]));
     mocks.freeze.mockReset().mockImplementation(freezeBytes);
+    mocks.flags.reviewer = false;
   });
 
   test('freezes every item, signs the frozen bytes and submits those same bytes', async () => {
     const wrapper = mount(MultipleAccountUpdateRequestHandler, {
-      props: { observers: [], approvers: [] },
+      props: { observers: [] },
     });
     await (wrapper.vm as unknown as { handle: (r: unknown) => Promise<void> }).handle(
       buildRequest(),
@@ -128,7 +139,7 @@ describe('MultipleAccountUpdateRequestHandler.vue', () => {
     mocks.freeze.mockRejectedValue(err);
 
     const wrapper = mount(MultipleAccountUpdateRequestHandler, {
-      props: { observers: [], approvers: [] },
+      props: { observers: [] },
     });
     await expect(
       (wrapper.vm as unknown as { handle: (r: unknown) => Promise<void> }).handle(buildRequest()),
@@ -136,5 +147,47 @@ describe('MultipleAccountUpdateRequestHandler.vue', () => {
 
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(submitGroupMock).not.toHaveBeenCalled();
+  });
+
+  describe('ad-hoc reviewers', () => {
+    const adHoc = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+    const submit = async (props: Record<string, unknown>) => {
+      const wrapper = mount(MultipleAccountUpdateRequestHandler, {
+        props: { observers: [5], ...props },
+      });
+      await (wrapper.vm as unknown as { handle: (r: unknown) => Promise<void> }).handle(
+        buildRequest(),
+      );
+      return submitGroupMock.mock.calls[0][4];
+    };
+
+    test('applies them to every generated item, together with the observers', async () => {
+      mocks.flags.reviewer = true;
+
+      const items = await submit({ adHocReviewers: adHoc });
+
+      expect(items.length).toBeGreaterThan(1);
+      for (const item of items) {
+        expect(item.transaction.reviewers).toEqual(adHoc);
+        expect(item.transaction.observerUsers).toEqual([{ userId: 5 }]);
+      }
+    });
+
+    test('sends none when none were added', async () => {
+      mocks.flags.reviewer = true;
+
+      const items = await submit({});
+
+      for (const item of items) expect(item.transaction.reviewers).toBeUndefined();
+    });
+
+    test('sends none when the reviewer feature is off', async () => {
+      const items = await submit({ adHocReviewers: adHoc });
+
+      for (const item of items) {
+        expect(item.transaction.reviewers).toBeUndefined();
+        expect(item.transaction.observerUsers).toBeUndefined();
+      }
+    });
   });
 });

@@ -132,8 +132,8 @@ export interface IRuleChangeRecord {
   updatedAt: string | Date;
 }
 
-// Creation-time reviewer preview (POST /transactions/reviewer-preview). `digest` is opaque:
-// the back-end owns it and the client only echoes it back as `reviewerDigest` on create.
+// Creation-time reviewer preview (POST /transactions/reviewer-preview). Informational only: the
+// groups are matched again when the transaction is created.
 export interface IReviewerPreviewMember {
   userId: number;
   userKeyId: number;
@@ -149,15 +149,6 @@ export interface IReviewerPreviewGroup {
 
 export interface IReviewerPreview {
   groups: IReviewerPreviewGroup[];
-  digest: string;
-}
-
-// 409 body from create when the auto-matched groups changed since the preview. One entry per
-// stale item (a single create has exactly one, index 0).
-export interface IReviewersChangedResponse {
-  statusCode: 409;
-  code: 'REVIEWERS_CHANGED';
-  mismatches: { index: number; groups: IReviewerPreviewGroup[]; digest: string }[];
 }
 
 // Ad-hoc reviewers sent on create, on top of any auto-matched groups. When `threshold` is

@@ -18,7 +18,6 @@ function storeItem(overrides: Partial<StoreGroupItem> = {}): StoreGroupItem {
     seq: '0',
     keyList: [],
     observers: [],
-    approvers: [],
     payerAccountId: '0.0.1',
     validStart: new Date(1000),
     description: 'test',

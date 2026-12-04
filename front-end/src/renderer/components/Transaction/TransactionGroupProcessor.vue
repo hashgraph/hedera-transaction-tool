@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { TransactionApproverDto } from '@shared/interfaces/organization/approvers';
 import type { GroupItem } from '@renderer/stores/storeTransactionGroup';
 import type { ApiGroupItem, IGroup } from '@renderer/services/organization';
 
@@ -27,12 +26,12 @@ import { deleteDraft } from '@renderer/services/transactionDraftsService';
 import { addGroupItem, editGroupItem } from '@renderer/services/transactionGroupsService';
 import { addGroup, getGroupItem } from '@renderer/services/transactionGroupsService';
 import {
-  addApprovers,
   addObservers,
   submitTransactionGroup,
   getTransactionGroupById,
 } from '@renderer/services/organization';
 
+import { FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 import { createTransactionId } from '@renderer/utils/sdk';
 
 import {
@@ -55,7 +54,6 @@ import { getTransactionType } from '@renderer/utils/sdk/transactions';
 /* Props */
 const props = defineProps<{
   observers?: number[];
-  approvers?: TransactionApproverDto[];
   onExecuted?: (id: string) => void;
   onSubmitted?: (id: number, transactionBytes: string) => void;
   onCloseSuccessModalClick?: () => void;
@@ -348,6 +346,11 @@ async function sendSignedTransactionsToOrganization() {
         creatorKeyId:
           user.selectedOrganization.userKeys.find(k => k.publicKey === keyToSignWith)?.id || -1,
         isManual: blocksManual ? false : (groupItem.isManual ?? false),
+        // With the reviewer feature on, observers and reviewers are sent in the create request.
+        ...(FEATURE_REVIEWER_ENABLED && {
+          reviewers: groupItem.adHocReviewers ?? undefined,
+          observerUsers: (groupItem.observers ?? []).map(userId => ({ userId })),
+        }),
       },
     });
   }
@@ -367,8 +370,7 @@ async function sendSignedTransactionsToOrganization() {
   for (const groupItem of group.groupItems) {
     const results = await Promise.allSettled([
       // uploadSignatures(body, id),
-      uploadObservers(groupItem.transaction.id, groupItem.seq),
-      uploadApprovers(groupItem.transaction.id, groupItem.seq),
+      FEATURE_REVIEWER_ENABLED ? Promise.resolve() : uploadObservers(groupItem.transaction.id, groupItem.seq),
       deleteDraftsIfNotTemplate(),
     ]);
     results.forEach(result => {
@@ -394,23 +396,6 @@ async function uploadObservers(transactionId: number, seqId: number) {
     user.selectedOrganization.serverUrl,
     transactionId,
     transactionGroup.groupItems[seqId].observers,
-  );
-}
-
-async function uploadApprovers(transactionId: number, seqId: number) {
-  const hasApprovers = transactionGroup.hasApprovers(seqId);
-
-  if (!hasApprovers) {
-    return;
-  }
-
-  if (!isLoggedInOrganization(user.selectedOrganization))
-    throw new Error('User is not logged in organization');
-
-  await addApprovers(
-    user.selectedOrganization.serverUrl,
-    transactionId,
-    transactionGroup.groupItems[seqId].approvers,
   );
 }
 

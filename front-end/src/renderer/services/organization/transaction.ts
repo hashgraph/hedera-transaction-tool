@@ -11,7 +11,6 @@ import type {
   Network,
   PaginatedResourceDto,
   SignatureImportResultDto,
-  TransactionApproverDto,
 } from '@shared/interfaces';
 import { SignerTool } from '@shared/interfaces';
 
@@ -39,8 +38,7 @@ export const submitTransaction = async (
   creatorKeyId: number,
   isManual?: boolean,
   reminderMillisecondsBefore?: number | null,
-  // The last three are only sent when the reviewer feature is on; an older back-end would strip them.
-  reviewerDigest?: string,
+  // The last two are only sent when the reviewer feature is on; an older back-end would strip them.
   reviewers?: IAdHocReviewers,
   observerUsers?: { userId: number; role?: 'STATUS' | 'FULL' }[],
 ): Promise<{ id: number; transactionBytes: string }> =>
@@ -54,7 +52,6 @@ export const submitTransaction = async (
       creatorKeyId,
       isManual,
       reminderMillisecondsBefore: reminderMillisecondsBefore || undefined,
-      reviewerDigest,
       reviewers,
       observerUsers,
     });
@@ -240,23 +237,6 @@ export const addObservers = async (serverUrl: string, transactionId: number, use
 
     return data;
   }, 'Failed to add observers to transaction');
-
-/* Adds approvers */
-export const addApprovers = async (
-  serverUrl: string,
-  transactionId: number,
-  approvers: TransactionApproverDto[],
-) =>
-  commonRequestHandler(async () => {
-    const { data } = await axiosWithCredentials.post(
-      `${serverUrl}/${controller}/${transactionId}/approvers`,
-      {
-        approversArray: approvers,
-      },
-    );
-
-    return data;
-  }, 'Failed to add approvers to transaction');
 
 /* Sends approver's choice */
 export const sendApproverChoice = async (

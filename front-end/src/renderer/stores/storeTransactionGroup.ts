@@ -1,4 +1,4 @@
-import type { TransactionApproverDto } from '@shared/interfaces';
+import type { IAdHocReviewers } from '@shared/interfaces';
 
 import type { TransactionGroup } from '@prisma/client';
 
@@ -26,7 +26,8 @@ export interface GroupItem {
   groupId?: string;
   keyList: string[];
   observers: number[];
-  approvers: TransactionApproverDto[];
+  // Reviewers added on the create form. Held in memory only, like observers (see TODO below).
+  adHocReviewers?: IAdHocReviewers | null;
   payerAccountId: string;
   validStart: Date;
   description: string;
@@ -86,7 +87,7 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
   const sequential = ref(false);
   const modified = ref(false);
 
-  // TODO: keylists, approvers and observers must be saved in local drafts
+  // TODO: keylists, observers and reviewers must be saved in local drafts
   /* Actions */
   async function fetchGroup(id: string, findArgs: Prisma.TransactionDraftFindManyArgs) {
     if (modified.value) {
@@ -120,7 +121,6 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
           seq: item.seq,
           keyList: [],
           observers: [],
-          approvers: [],
           payerAccountId: transaction.transactionId?.accountId?.toString() as string,
           validStart: transaction.transactionId?.validStart?.toDate() as Date,
           description: draft.description,
@@ -249,7 +249,7 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
       seq: '',
       keyList: baseItem.keyList,
       observers: baseItem.observers,
-      approvers: baseItem.approvers,
+      adHocReviewers: baseItem.adHocReviewers,
       payerAccountId: baseItem.payerAccountId,
       validStart: newDate,
       isManual: baseItem.isManual,
@@ -402,12 +402,6 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
     );
   }
 
-  function hasApprovers(seq: number) {
-    return !(
-      groupItems.value[seq].approvers === undefined || groupItems.value[seq].approvers.length === 0
-    );
-  }
-
   function setModified() {
     modified.value = true;
   }
@@ -513,7 +507,6 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
     getRequiredKeys,
     editGroupItem,
     hasObservers,
-    hasApprovers,
     setModified,
     isModified,
     updateTransactionValidStarts,

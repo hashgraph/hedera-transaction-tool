@@ -1,6 +1,5 @@
 <script lang="ts" generic="T extends Transaction, D extends Record<string, unknown>" setup>
-import type { TransactionApproverDto } from '@shared/interfaces/organization/approvers';
-import type { IReviewerPreviewMember, IReviewersChangedResponse } from '@shared/interfaces';
+import type { IAdHocReviewers, IReviewerPreviewMember } from '@shared/interfaces';
 import {
   getTransactionCommonData,
   hasStartTimestampChanged,
@@ -53,9 +52,8 @@ import BaseDraftLoad, {
   type TransactionCtor,
 } from '@renderer/components/Transaction/Create/BaseTransaction/BaseDraftLoad.vue';
 import BaseGroupHandler from '@renderer/components/Transaction/Create/BaseTransaction/BaseGroupHandler.vue';
-import BaseApproversObserverData from '@renderer/components/Transaction/Create/BaseTransaction/BaseApproversObserverData.vue';
+import BaseObserverData from '@renderer/components/Transaction/Create/BaseTransaction/BaseObserverData.vue';
 import BaseReviewerPreview from '@renderer/components/Transaction/Create/BaseTransaction/BaseReviewerPreview.vue';
-import ReviewersChangedModal from '@renderer/components/Transaction/Create/BaseTransaction/ReviewersChangedModal.vue';
 import { getTransactionType } from '@renderer/utils/sdk/transactions';
 import { AppCache } from '@renderer/caches/AppCache.ts';
 import useNextTransactionV2, {
@@ -134,12 +132,10 @@ const data = reactive<TransactionCommonData>({
 });
 
 const observers = ref<number[]>([]);
-const approvers = ref<TransactionApproverDto[]>([]);
 
 // Ad-hoc reviewers added on top of the auto-matched groups. A null threshold means "everyone".
 const adHocMembers = ref<IReviewerPreviewMember[]>([]);
 const adHocThreshold = ref<number | null>(null);
-const showReviewersChanged = ref(false);
 
 const isProcessed = ref(false);
 const groupActionTaken = ref(false);
@@ -327,29 +323,12 @@ const handleCreate = async () => {
       transactionProcessor.value?.process(
         processable,
         observers.value,
-        approvers.value,
-        FEATURE_REVIEWER_ENABLED
-          ? { digest: reviewerPreview.reviewerDigest.value, adHoc: adHocReviewers.value }
-          : undefined,
+        FEATURE_REVIEWER_ENABLED ? adHocReviewers.value : undefined,
       ),
     'Failed to process transaction',
     60 * 1000,
     false,
   );
-};
-
-// Create was refused because the auto-matched reviewers changed after the preview. Nothing was
-// submitted; show what they are now and let the creator confirm before trying again.
-const handleReviewersChanged = (response: IReviewersChangedResponse) => {
-  const mismatch = response.mismatches[0]; // a single create has exactly one item
-  if (!mismatch) return;
-  reviewerPreview.applyConflict(mismatch.groups, mismatch.digest);
-  showReviewersChanged.value = true;
-};
-
-const handleReviewersChangedConfirm = async () => {
-  showReviewersChanged.value = false;
-  await handleCreate();
 };
 
 const handleExecuted = async ({ success, response, receipt }: ExecutedData) => {
@@ -397,7 +376,7 @@ const handleGroupAction = (action: 'add' | 'edit', path?: string) => {
     payerData.accountId.value,
     data.validStart,
     observers.value,
-    approvers.value,
+    FEATURE_REVIEWER_ENABLED ? adHocReviewers.value : null,
     submitManually.value,
     path,
   );
@@ -410,6 +389,11 @@ function handleFetchedDescription(fetchedDescription: string) {
 
 function handleFetchedPayerAccountId(fetchedPayerAccountId: string) {
   payerData.accountId.value = fetchedPayerAccountId;
+}
+
+function handleFetchedAdHocReviewers(fetched: IAdHocReviewers | null) {
+  adHocMembers.value = fetched?.members ?? [];
+  adHocThreshold.value = fetched?.threshold ?? null;
 }
 
 function handleFetchedIsManual(fetchedIsManual: boolean) {
@@ -557,10 +541,7 @@ defineExpose({
           )
         "
         :create-button-disabled="
-          !payerData.isValid.value ||
-          data.maxTransactionFee.toBigNumber().lte(0) ||
-          createDisabled ||
-          reviewerPreview.pending.value
+          !payerData.isValid.value || data.maxTransactionFee.toBigNumber().lte(0) || createDisabled
         "
         @add-to-group="handleGroupAction('add')"
         @edit-group-item="handleGroupAction('edit')"
@@ -601,14 +582,10 @@ defineExpose({
 
         <slot name="default" />
 
-        <BaseApproversObserverData v-model:observers="observers" v-model:approvers="approvers" />
+        <BaseObserverData v-model:observers="observers" />
 
         <div
-          v-if="
-            FEATURE_REVIEWER_ENABLED &&
-            isLoggedInOrganization(user.selectedOrganization) &&
-            !customRequest
-          "
+          v-if="FEATURE_REVIEWER_ENABLED && isLoggedInOrganization(user.selectedOrganization)"
           class="row mt-6"
         >
           <BaseReviewerPreview
@@ -617,7 +594,7 @@ defineExpose({
             :groups="reviewerPreview.groups.value"
             :pending="reviewerPreview.pending.value"
             :failed="reviewerPreview.failed.value"
-            :updated="reviewerPreview.updated.value"
+            :preview-unavailable="Boolean(customRequest)"
           />
         </div>
       </div>
@@ -626,22 +603,12 @@ defineExpose({
     <TransactionProcessor
       ref="transactionProcessor"
       :observers="observers"
-      :approvers="approvers"
       :has-data-changed="hasDataChanged"
       :on-executed="handleExecuted"
       :on-submitted="handleSubmit"
       :on-group-submitted="handleGroupSubmit"
       :on-local-stored="handleLocalStored"
-      :on-reviewers-changed="handleReviewersChanged"
       :save-draft="saveDraft"
-    />
-
-    <ReviewersChangedModal
-      v-if="FEATURE_REVIEWER_ENABLED"
-      v-model:show="showReviewersChanged"
-      :groups="reviewerPreview.groups.value"
-      @confirm="handleReviewersChangedConfirm"
-      @cancel="showReviewersChanged = false"
     />
 
     <BaseDraftLoad :transaction-ctor="transactionCtor" @draft-loaded="handleDraftLoaded" />
@@ -652,6 +619,7 @@ defineExpose({
       @fetched-description="handleFetchedDescription"
       @fetched-payer-account-id="handleFetchedPayerAccountId"
       @fetched-is-manual="handleFetchedIsManual"
+      @fetched-ad-hoc-reviewers="handleFetchedAdHocReviewers"
     />
 
     <BaseTransactionModal

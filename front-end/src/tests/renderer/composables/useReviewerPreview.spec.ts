@@ -37,10 +37,7 @@ const group = (id: number, name = `G${id}`): IReviewerPreviewGroup => ({
   threshold: 1,
   members: [{ userId: id, userKeyId: id * 10 }],
 });
-const preview = (digest: string, ...ids: number[]): IReviewerPreview => ({
-  digest,
-  groups: ids.map(id => group(id)),
-});
+const preview = (...ids: number[]): IReviewerPreview => ({ groups: ids.map(id => group(id)) });
 
 const getPreviewMock = vi.mocked(getReviewerPreview);
 
@@ -79,15 +76,14 @@ describe('useReviewerPreview', () => {
   });
 
   describe('when it does not apply', () => {
-    test('never calls the back-end when the feature is off, and never blocks create', async () => {
-      const { pending, groups, reviewerDigest } = setup('aa', false);
+    test('never calls the back-end when the feature is off', async () => {
+      const { pending, groups } = setup('aa', false);
 
       await settle();
 
       expect(getPreviewMock).not.toHaveBeenCalled();
       expect(pending.value).toBe(false);
       expect(groups.value).toEqual([]);
-      expect(reviewerDigest.value).toBeNull();
     });
 
     test('never calls the back-end when not logged in to an organization', async () => {
@@ -111,7 +107,7 @@ describe('useReviewerPreview', () => {
   });
 
   describe('asking the back-end', () => {
-    test('holds create (pending) from the moment the form changes, through the debounce, until the answer arrives', async () => {
+    test('is pending from the moment the form changes, through the debounce, until the answer arrives', async () => {
       const response = deferred<IReviewerPreview>();
       getPreviewMock.mockReturnValue(response.promise);
       const { pending } = setup();
@@ -125,13 +121,13 @@ describe('useReviewerPreview', () => {
       expect(getPreviewMock).toHaveBeenCalledTimes(1);
       expect(pending.value).toBe(true); // request in flight
 
-      response.resolve(preview('d1', 1));
+      response.resolve(preview(1));
       await settle(0);
       expect(pending.value).toBe(false);
     });
 
     test('asks about the current bytes on the selected network and organization', async () => {
-      getPreviewMock.mockResolvedValue(preview('d1'));
+      getPreviewMock.mockResolvedValue(preview());
       setup('cafe');
 
       await settle();
@@ -144,18 +140,17 @@ describe('useReviewerPreview', () => {
       );
     });
 
-    test('exposes the groups and the digest to send on create', async () => {
-      getPreviewMock.mockResolvedValue(preview('d1', 2, 1));
-      const { groups, reviewerDigest } = setup();
+    test('exposes the groups in the back-end\'s order', async () => {
+      getPreviewMock.mockResolvedValue(preview(2, 1));
+      const { groups } = setup();
 
       await settle();
 
-      expect(groups.value.map(g => g.id)).toEqual([2, 1]); // the back-end's order, untouched
-      expect(reviewerDigest.value).toBe('d1');
+      expect(groups.value.map(g => g.id)).toEqual([2, 1]); // untouched
     });
 
     test('collapses rapid edits into one request for the latest bytes', async () => {
-      getPreviewMock.mockResolvedValue(preview('d1'));
+      getPreviewMock.mockResolvedValue(preview());
       const { bytesHex } = setup('a1');
 
       await settle(200);
@@ -169,7 +164,7 @@ describe('useReviewerPreview', () => {
     });
 
     test('does not ask again when the bytes are unchanged', async () => {
-      getPreviewMock.mockResolvedValue(preview('d1'));
+      getPreviewMock.mockResolvedValue(preview());
       const { bytesHex } = setup('aa');
       await settle();
 
@@ -180,7 +175,7 @@ describe('useReviewerPreview', () => {
     });
 
     test('re-asks on matchKey changes only, sending the latest bytes', async () => {
-      getPreviewMock.mockResolvedValue(preview('d1'));
+      getPreviewMock.mockResolvedValue(preview());
       const bytesHex = ref<string | null>('a1');
       const matchKey = ref<string | null>('k1');
       const scope = effectScope();
@@ -200,9 +195,9 @@ describe('useReviewerPreview', () => {
       scope.stop();
     });
 
-    test('clears the groups and digest, without asking, when the form stops being buildable', async () => {
-      getPreviewMock.mockResolvedValue(preview('d1', 1));
-      const { bytesHex, groups, reviewerDigest, pending } = setup();
+    test('clears the groups, without asking, when the form stops being buildable', async () => {
+      getPreviewMock.mockResolvedValue(preview(1));
+      const { bytesHex, groups, pending } = setup();
       await settle();
 
       bytesHex.value = null;
@@ -210,7 +205,6 @@ describe('useReviewerPreview', () => {
 
       expect(getPreviewMock).toHaveBeenCalledTimes(1);
       expect(groups.value).toEqual([]);
-      expect(reviewerDigest.value).toBeNull();
       expect(pending.value).toBe(false);
     });
   });
@@ -220,17 +214,16 @@ describe('useReviewerPreview', () => {
       const first = deferred<IReviewerPreview>();
       const second = deferred<IReviewerPreview>();
       getPreviewMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-      const { bytesHex, groups, reviewerDigest } = setup('a1');
+      const { bytesHex, groups } = setup('a1');
       await settle();
 
       bytesHex.value = 'a2';
       await settle();
-      second.resolve(preview('new', 2));
+      second.resolve(preview(2));
       await settle(0);
-      first.resolve(preview('old', 1));
+      first.resolve(preview(1));
       await settle(0);
 
-      expect(reviewerDigest.value).toBe('new');
       expect(groups.value.map(g => g.id)).toEqual([2]);
     });
 
@@ -248,8 +241,8 @@ describe('useReviewerPreview', () => {
 
     test('a late failure of an older request does not clobber a newer success', async () => {
       const first = deferred<IReviewerPreview>();
-      getPreviewMock.mockReturnValueOnce(first.promise).mockResolvedValueOnce(preview('ok', 1));
-      const { bytesHex, failed, reviewerDigest } = setup('a1');
+      getPreviewMock.mockReturnValueOnce(first.promise).mockResolvedValueOnce(preview(1));
+      const { bytesHex, failed, groups } = setup('a1');
       await settle();
 
       bytesHex.value = 'a2';
@@ -258,14 +251,14 @@ describe('useReviewerPreview', () => {
       await settle(0);
 
       expect(failed.value).toBe(false);
-      expect(reviewerDigest.value).toBe('ok');
+      expect(groups.value.map(g => g.id)).toEqual([1]);
     });
   });
 
   describe('when the preview fails', () => {
-    test('reports it, clears the stale answer, and withholds the digest so create skips the check', async () => {
-      getPreviewMock.mockResolvedValueOnce(preview('d1', 1)).mockRejectedValueOnce(new Error('down'));
-      const { bytesHex, failed, groups, reviewerDigest, pending } = setup('a1');
+    test('reports it and clears the stale answer', async () => {
+      getPreviewMock.mockResolvedValueOnce(preview(1)).mockRejectedValueOnce(new Error('down'));
+      const { bytesHex, failed, groups, pending } = setup('a1');
       await settle();
 
       bytesHex.value = 'a2';
@@ -273,13 +266,12 @@ describe('useReviewerPreview', () => {
 
       expect(failed.value).toBe(true);
       expect(groups.value).toEqual([]);
-      expect(reviewerDigest.value).toBeNull();
-      expect(pending.value).toBe(false); // a failed preview must not block create forever
+      expect(pending.value).toBe(false); // a failed preview is not left waiting
     });
 
     test('recovers on the next successful preview', async () => {
-      getPreviewMock.mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(preview('d2', 1));
-      const { bytesHex, failed, reviewerDigest } = setup('a1');
+      getPreviewMock.mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(preview(1));
+      const { bytesHex, failed, groups } = setup('a1');
       await settle();
       expect(failed.value).toBe(true);
 
@@ -287,125 +279,7 @@ describe('useReviewerPreview', () => {
       await settle();
 
       expect(failed.value).toBe(false);
-      expect(reviewerDigest.value).toBe('d2');
-    });
-  });
-
-  describe('refresh (e.g. after a group or rule was applied elsewhere)', () => {
-    test('asks immediately, without waiting out the debounce', async () => {
-      getPreviewMock.mockResolvedValue(preview('d1'));
-      const { refresh } = setup();
-      await settle();
-      getPreviewMock.mockClear();
-
-      await refresh();
-
-      expect(getPreviewMock).toHaveBeenCalledTimes(1);
-    });
-
-    test('supersedes a pending debounce instead of asking twice for the same edit', async () => {
-      getPreviewMock.mockResolvedValue(preview('d1'));
-      const { bytesHex, refresh } = setup('a1');
-      await settle();
-      getPreviewMock.mockClear();
-
-      bytesHex.value = 'a2';
-      await nextTick(); // the edit has been noticed and its debounce is now pending
-      await refresh(); // asks right away for the new bytes
-      await settle(); // the old debounce must not fire a second request
-
-      expect(getPreviewMock).toHaveBeenCalledTimes(1);
-      expect(getPreviewMock.mock.calls[0][1]).toBe('a2');
-    });
-
-    test('flags "Reviewers updated" only when the answer actually changed', async () => {
-      getPreviewMock
-        .mockResolvedValueOnce(preview('d1', 1))
-        .mockResolvedValueOnce(preview('d1', 1))
-        .mockResolvedValueOnce(preview('d2', 1, 2));
-      const { refresh, updated, groups } = setup();
-      await settle();
-
-      await refresh();
-      expect(updated.value).toBe(false); // same digest: nothing to tell the creator
-
-      await refresh();
-      expect(updated.value).toBe(true);
-      expect(groups.value.map(g => g.id)).toEqual([1, 2]);
-    });
-
-    test('does not flag the very first answer as an update', async () => {
-      getPreviewMock.mockResolvedValue(preview('d1', 1));
-      const { updated } = setup();
-
-      await settle();
-
-      expect(updated.value).toBe(false);
-    });
-
-    test('the line goes away once the creator edits the form again', async () => {
-      getPreviewMock
-        .mockResolvedValueOnce(preview('d1', 1))
-        .mockResolvedValueOnce(preview('d2', 2))
-        .mockResolvedValueOnce(preview('d2', 2));
-      const { bytesHex, refresh, updated } = setup('a1');
-      await settle();
-      await refresh();
-      expect(updated.value).toBe(true);
-
-      bytesHex.value = 'a2';
-      await nextTick();
-
-      expect(updated.value).toBe(false);
-    });
-
-    test('does nothing when the preview does not apply', async () => {
-      const { refresh, groups } = setup(null);
-
-      await refresh();
-
-      expect(getPreviewMock).not.toHaveBeenCalled();
-      expect(groups.value).toEqual([]);
-    });
-  });
-
-  describe('applyConflict (409 on create)', () => {
-    test('adopts the current groups and digest from the back-end and flags the update', async () => {
-      getPreviewMock.mockResolvedValue(preview('old', 1));
-      const { applyConflict, groups, reviewerDigest, updated, pending } = setup();
-      await settle();
-
-      applyConflict([group(3)], 'fresh');
-
-      expect(groups.value.map(g => g.id)).toEqual([3]);
-      expect(reviewerDigest.value).toBe('fresh');
-      expect(updated.value).toBe(true);
-      expect(pending.value).toBe(false);
-    });
-
-    test('a request still in flight cannot overwrite the conflict answer', async () => {
-      const late = deferred<IReviewerPreview>();
-      getPreviewMock.mockReturnValue(late.promise);
-      const { applyConflict, reviewerDigest } = setup();
-      await settle(); // request now in flight
-
-      applyConflict([group(3)], 'fresh');
-      late.resolve(preview('stale', 1));
-      await settle(0);
-
-      expect(reviewerDigest.value).toBe('fresh');
-    });
-
-    test('restores a usable digest after an earlier failure', async () => {
-      getPreviewMock.mockRejectedValue(new Error('down'));
-      const { applyConflict, failed, reviewerDigest } = setup();
-      await settle();
-      expect(failed.value).toBe(true);
-
-      applyConflict([group(3)], 'fresh');
-
-      expect(failed.value).toBe(false);
-      expect(reviewerDigest.value).toBe('fresh');
+      expect(groups.value.map(g => g.id)).toEqual([1]);
     });
   });
 
@@ -418,7 +292,7 @@ describe('useReviewerPreview', () => {
       const signal = getPreviewMock.mock.calls[0][3] as AbortSignal;
 
       scope.stop();
-      response.resolve(preview('d1', 1));
+      response.resolve(preview(1));
       await settle(0);
 
       expect(signal.aborted).toBe(true);

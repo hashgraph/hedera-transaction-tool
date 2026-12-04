@@ -27,7 +27,6 @@ describe('getReviewerPreview', () => {
   test('asks the back-end about the transaction bytes on the selected network and returns the answer', async () => {
     const preview = {
       groups: [{ id: 1, name: 'Finance', description: null, threshold: 1, members: [] }],
-      digest: 'abc',
     };
     vi.mocked(axiosWithCredentials.post).mockResolvedValue({ data: preview } as never);
 
@@ -42,7 +41,7 @@ describe('getReviewerPreview', () => {
   });
 
   test('passes the abort signal so a superseded request can be cancelled', async () => {
-    vi.mocked(axiosWithCredentials.post).mockResolvedValue({ data: { groups: [], digest: 'd' } } as never);
+    vi.mocked(axiosWithCredentials.post).mockResolvedValue({ data: { groups: [] } } as never);
     const controller = new AbortController();
 
     await getReviewerPreview(SERVER, 'aa', 'mainnet', controller.signal);

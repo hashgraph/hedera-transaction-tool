@@ -137,12 +137,9 @@ vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseDraftLoad.v
     template: '<div></div>',
   },
 }));
-// Reviewer UI has its own specs; stubbed so this file needs no Pinia.
+// The reviewer section has its own spec; stubbed so this file needs no Pinia.
 vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseReviewerPreview.vue', () => ({
   default: { name: 'BaseReviewerPreview', template: '<div></div>' },
-}));
-vi.mock('@renderer/components/Transaction/Create/BaseTransaction/ReviewersChangedModal.vue', () => ({
-  default: { name: 'ReviewersChangedModal', template: '<div></div>' },
 }));
 vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseGroupHandler.vue', () => ({
   default: {
@@ -154,8 +151,8 @@ vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseGroupHandle
   },
 }));
 vi.mock(
-  '@renderer/components/Transaction/Create/BaseTransaction/BaseApproversObserverData.vue',
-  () => ({ default: { name: 'BaseApproversObserverData', template: '<div></div>' } }),
+  '@renderer/components/Transaction/Create/BaseTransaction/BaseObserverData.vue',
+  () => ({ default: { name: 'BaseObserverData', template: '<div></div>' } }),
 );
 vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseTransactionModal.vue', () => ({
   default: {

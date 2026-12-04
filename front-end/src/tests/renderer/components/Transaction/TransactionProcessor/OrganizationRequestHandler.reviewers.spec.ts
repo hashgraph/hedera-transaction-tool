@@ -31,7 +31,6 @@ vi.mock('@renderer/services/keyPairService', () => ({
 vi.mock('@renderer/services/organization', () => ({
   submitTransaction: vi.fn(),
   addObservers: vi.fn().mockResolvedValue(undefined),
-  addApprovers: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@renderer/services/transactionService', () => ({
@@ -92,8 +91,6 @@ import { ErrorCodes, ErrorMessages } from '@shared/constants';
 import { RequestError } from '@renderer/utils';
 import { addObservers, submitTransaction } from '@renderer/services/organization';
 
-import type { IReviewersChangedResponse } from '@shared/interfaces';
-
 const submitTransactionMock = vi.mocked(submitTransaction);
 const addObserversMock = vi.mocked(addObservers);
 
@@ -111,29 +108,16 @@ const buildRequest = (bytesFactory?: (n: number) => Uint8Array) =>
   });
 
 const mountHandler = (props: Record<string, unknown> = {}) =>
-  mount(OrganizationRequestHandler, { props: { observers: [], approvers: [], ...props } });
+  mount(OrganizationRequestHandler, { props: { observers: [], ...props } });
 
 const run = (wrapper: ReturnType<typeof mountHandler>, request = buildRequest()) =>
   (wrapper.vm as unknown as HandlerVm).handle(request);
 
-// The reviewer data is the last three arguments of submitTransaction (digest, reviewers, observers).
+// The reviewer data is the last two arguments of submitTransaction (reviewers, observers).
 const reviewerArgsOf = (callIndex = 0) => {
-  const [reviewerDigest, reviewers, observerUsers] = submitTransactionMock.mock.calls[callIndex].slice(9);
-  return { reviewerDigest, reviewers, observerUsers };
+  const [reviewers, observerUsers] = submitTransactionMock.mock.calls[callIndex].slice(9);
+  return { reviewers, observerUsers };
 };
-
-const changedBody = (): IReviewersChangedResponse => ({
-  statusCode: 409,
-  code: 'REVIEWERS_CHANGED',
-  mismatches: [
-    {
-      index: 0,
-      digest: 'fresh',
-      groups: [{ id: 3, name: 'Finance', description: null, threshold: 1, members: [] }],
-    },
-  ],
-});
-const conflict = (body: unknown) => new RequestError('Failed submit transaction', undefined, 409, body);
 
 describe('OrganizationRequestHandler.vue – reviewers and observers on create', () => {
   beforeEach(() => {
@@ -151,10 +135,9 @@ describe('OrganizationRequestHandler.vue – reviewers and observers on create',
     });
 
     test('sends nothing extra with create, even if reviewer props are present', async () => {
-      await run(mountHandler({ reviewerDigest: 'd', adHocReviewers: { members: [], threshold: 1 } }));
+      await run(mountHandler({ adHocReviewers: { members: [], threshold: 1 } }));
 
       expect(reviewerArgsOf()).toEqual({
-        reviewerDigest: undefined,
         reviewers: undefined,
         observerUsers: undefined,
       });
@@ -172,29 +155,27 @@ describe('OrganizationRequestHandler.vue – reviewers and observers on create',
       mocks.flags.reviewer = true;
     });
 
-    test('sends the digest, ad-hoc reviewers and observers in the create request', async () => {
+    test('sends the ad-hoc reviewers and observers in the create request', async () => {
       const adHoc = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
 
-      await run(mountHandler({ observers: [5, 6], reviewerDigest: 'digest-1', adHocReviewers: adHoc }));
+      await run(mountHandler({ observers: [5, 6], adHocReviewers: adHoc }));
 
       expect(reviewerArgsOf()).toEqual({
-        reviewerDigest: 'digest-1',
         reviewers: adHoc,
         observerUsers: [{ userId: 5 }, { userId: 6 }],
       });
     });
 
     test('does not also upload observers separately (they would be created twice)', async () => {
-      await run(mountHandler({ observers: [5, 6], reviewerDigest: 'd' }));
+      await run(mountHandler({ observers: [5, 6] }));
 
       expect(addObserversMock).not.toHaveBeenCalled();
     });
 
-    test('leaves the digest out when there is no preview to compare against', async () => {
-      await run(mountHandler({ reviewerDigest: null, adHocReviewers: null }));
+    test('leaves the reviewers out when none were added', async () => {
+      await run(mountHandler({ adHocReviewers: null }));
 
       expect(reviewerArgsOf()).toEqual({
-        reviewerDigest: undefined,
         reviewers: undefined,
         observerUsers: [],
       });
@@ -205,70 +186,26 @@ describe('OrganizationRequestHandler.vue – reviewers and observers on create',
         .mockRejectedValueOnce(new RequestError(ErrorMessages[ErrorCodes.TEX], ErrorCodes.TEX, 400))
         .mockResolvedValueOnce({ id: 9, transactionBytes: 'b' });
 
+      const adHoc = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+
       await run(
-        mountHandler({ reviewerDigest: 'digest-1' }),
+        mountHandler({ adHocReviewers: adHoc }),
         buildRequest(() => new Uint8Array([1])),
       );
 
       expect(submitTransactionMock).toHaveBeenCalledTimes(2);
-      expect(reviewerArgsOf(1)).toEqual(expect.objectContaining({ reviewerDigest: 'digest-1' }));
+      expect(reviewerArgsOf(1)).toEqual(expect.objectContaining({ reviewers: adHoc }));
     });
 
-    describe('when the reviewers changed since the preview (409)', () => {
-      test('hands the current groups back instead of failing, and does not retry', async () => {
-        submitTransactionMock.mockRejectedValue(conflict(changedBody()));
-        const wrapper = mountHandler({ reviewerDigest: 'stale' });
+    test('treats a 409 like any other failure: nothing is relayed, the error surfaces', async () => {
+      const err = new RequestError('Failed submit transaction', undefined, 409);
+      submitTransactionMock.mockRejectedValue(err);
+      const wrapper = mountHandler({ observers: [5] });
 
-        await expect(run(wrapper)).resolves.toBeUndefined();
+      await expect(run(wrapper)).rejects.toBe(err);
 
-        expect(submitTransactionMock).toHaveBeenCalledTimes(1);
-        expect(wrapper.emitted('transaction:reviewers:changed')).toEqual([[changedBody()]]);
-        expect(wrapper.emitted('transaction:submit:fail')).toBeUndefined();
-        expect(wrapper.emitted('transaction:submit:success')).toBeUndefined();
-      });
-
-      test('does not run the post-create steps, since nothing was created', async () => {
-        submitTransactionMock.mockRejectedValue(conflict(changedBody()));
-
-        await run(mountHandler({ observers: [5], reviewerDigest: 'stale' }));
-
-        expect(addObserversMock).not.toHaveBeenCalled();
-      });
-
-      test('still ends the loading state', async () => {
-        submitTransactionMock.mockRejectedValue(conflict(changedBody()));
-        const wrapper = mountHandler({ reviewerDigest: 'stale' });
-
-        await run(wrapper);
-
-        expect(wrapper.emitted('loading:begin')).toHaveLength(1);
-        expect(wrapper.emitted('loading:end')).toHaveLength(1);
-      });
-
-      test.each([
-        ['a different conflict code', { statusCode: 409, code: 'SOMETHING_ELSE', mismatches: [] }],
-        ['a body without mismatches', { statusCode: 409, code: 'REVIEWERS_CHANGED' }],
-        ['no body at all', undefined],
-      ])('treats %s as an ordinary failure', async (_label, body) => {
-        const err = conflict(body);
-        submitTransactionMock.mockRejectedValue(err);
-        const wrapper = mountHandler({ reviewerDigest: 'stale' });
-
-        await expect(run(wrapper)).rejects.toBe(err);
-
-        expect(wrapper.emitted('transaction:reviewers:changed')).toBeUndefined();
-        expect(wrapper.emitted('transaction:submit:fail')?.[0]?.[0]).toBe(err);
-      });
-
-      test('treats the same body on a non-409 status as an ordinary failure', async () => {
-        const err = new RequestError('bad', undefined, 400, changedBody());
-        submitTransactionMock.mockRejectedValue(err);
-        const wrapper = mountHandler();
-
-        await expect(run(wrapper)).rejects.toBe(err);
-
-        expect(wrapper.emitted('transaction:reviewers:changed')).toBeUndefined();
-      });
+      expect(wrapper.emitted('transaction:submit:fail')?.[0]?.[0]).toBe(err);
+      expect(addObserversMock).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import type { TransactionApproverDto } from '@shared/interfaces/organization/approvers';
-import type { IAdHocReviewers, IReviewersChangedResponse } from '@shared/interfaces';
+import type { IAdHocReviewers } from '@shared/interfaces';
 import type { ExecutedData, Processable } from '.';
 
 import { ref } from 'vue';
@@ -28,7 +27,6 @@ const props = defineProps<{
   onSubmitted?: (id: number, body: string) => Promise<void>;
   onGroupSubmitted?: (id: number) => Promise<void>;
   onLocalStored?: (id: string) => void;
-  onReviewersChanged?: (response: IReviewersChangedResponse) => void;
   onCloseSuccessModalClick?: () => void;
   watchExecutedModalShown?: (shown: boolean) => void;
   hasDataChanged: boolean;
@@ -55,9 +53,7 @@ const signPersonalHandler = ref<InstanceType<typeof SignPersonalRequestHandler> 
 const executePersonalHandler = ref<InstanceType<typeof ExecutePersonalRequestHandler> | null>(null);
 
 const observers = ref<number[]>([]);
-const approvers = ref<TransactionApproverDto[]>([]);
 
-const reviewerDigest = ref<string | null>(null);
 const adHocReviewers = ref<IAdHocReviewers | null>(null);
 
 const isLoading = ref(false);
@@ -79,12 +75,6 @@ const handleSubmitFail = (error: unknown) => {
   setConfirmModalShown(true);
   const message = error instanceof Error ? error.message : 'Failed to submit transaction';
   toastManager.error(message);
-};
-
-const handleReviewersChanged = (response: IReviewersChangedResponse) => {
-  handleLoading(false);
-  setConfirmModalShown(false);
-  props.onReviewersChanged?.(response);
 };
 
 const handleSignBegin = () => {
@@ -117,15 +107,12 @@ const handleTransactionStore = (id: string) => {
 async function process(
   request: Processable,
   observerUserIds?: number[],
-  approverDtos?: TransactionApproverDto[],
-  reviewerOptions?: { digest?: string | null; adHoc?: IAdHocReviewers | null },
+  adHoc?: IAdHocReviewers | null,
 ) {
   resetData();
 
   observers.value = observerUserIds || [];
-  approvers.value = approverDtos || [];
-  reviewerDigest.value = reviewerOptions?.digest ?? null;
-  adHocReviewers.value = reviewerOptions?.adHoc ?? null;
+  adHocReviewers.value = adHoc ?? null;
 
   buildChain();
 
@@ -182,8 +169,6 @@ function setConfirmModalShown(value: boolean) {
 
 function resetData() {
   observers.value = [];
-  approvers.value = [];
-  reviewerDigest.value = null;
   adHocReviewers.value = null;
   isLoading.value = false;
 }
@@ -208,7 +193,7 @@ defineExpose({
     <MultipleAccountUpdateRequestHandler
       ref="multipleAccountUpdateHandler"
       :observers="observers"
-      :approvers="approvers"
+      :ad-hoc-reviewers="adHocReviewers"
       @transaction:sign:begin="handleSignBegin"
       @transaction:sign:success="handleSignSuccess"
       @transaction:sign:fail="handleLoading(false)"
@@ -224,7 +209,7 @@ defineExpose({
     <BigFileOrganizationRequestHandler
       ref="bigFileOrganizationHandler"
       :observers="observers"
-      :approvers="approvers"
+      :ad-hoc-reviewers="adHocReviewers"
       @transaction:group:submit:success="handleGroupSubmitSuccess"
       @transaction:group:submit:fail="handleSubmitFail"
       @loading:begin="handleLoading(true)"
@@ -245,12 +230,9 @@ defineExpose({
     <OrganizationRequestHandler
       ref="organizationHandler"
       :observers="observers"
-      :approvers="approvers"
-      :reviewer-digest="reviewerDigest"
       :ad-hoc-reviewers="adHocReviewers"
       @transaction:submit:success="handleSubmitSuccess"
       @transaction:submit:fail="handleSubmitFail"
-      @transaction:reviewers:changed="handleReviewersChanged"
       @loading:begin="handleLoading(true)"
       @loading:end="handleLoading(false)"
     />

@@ -11,7 +11,7 @@ import {
   TransferTransaction,
 } from '@hiero-ledger/sdk';
 
-import type { IReviewerPreview, IReviewersChangedResponse } from '@shared/interfaces';
+import type { IReviewerPreview } from '@shared/interfaces';
 
 import BaseTransaction from '@renderer/components/Transaction/Create/BaseTransaction/BaseTransaction.vue';
 import { getReviewerPreview } from '@renderer/services/organization';
@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   flags: { reviewer: true },
   org: null as null | Record<string, unknown>,
   processCalls: [] as unknown[][],
+  groupAddCalls: [] as unknown[][],
+  fetchedAdHoc: undefined as { members: unknown[]; threshold?: number } | null | undefined,
 }));
 
 vi.mock('@shared/constants', async importOriginal => {
@@ -97,11 +99,24 @@ vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseDraftLoad.v
   default: { name: 'BaseDraftLoad', template: '<div></div>' },
 }));
 vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseGroupHandler.vue', () => ({
-  default: { name: 'BaseGroupHandler', template: '<div></div>' },
+  default: {
+    name: 'BaseGroupHandler',
+    emits: ['fetchedAdHocReviewers'],
+    mounted(this: { $emit: (event: string, value: unknown) => void }) {
+      if (mocks.fetchedAdHoc !== undefined) this.$emit('fetchedAdHocReviewers', mocks.fetchedAdHoc);
+    },
+    methods: {
+      addGroupItem(...args: unknown[]) {
+        mocks.groupAddCalls.push(args);
+      },
+      editGroupItem() {},
+    },
+    template: '<div></div>',
+  },
 }));
 vi.mock(
-  '@renderer/components/Transaction/Create/BaseTransaction/BaseApproversObserverData.vue',
-  () => ({ default: { name: 'BaseApproversObserverData', template: '<div></div>' } }),
+  '@renderer/components/Transaction/Create/BaseTransaction/BaseObserverData.vue',
+  () => ({ default: { name: 'BaseObserverData', template: '<div></div>' } }),
 );
 vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseTransactionModal.vue', () => ({
   default: { name: 'BaseTransactionModal', template: '<div></div>' },
@@ -109,21 +124,13 @@ vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseTransaction
 vi.mock('@renderer/components/ui/AppInput.vue', () => ({
   default: { name: 'AppInput', template: '<div></div>' },
 }));
-// The section and dialog have their own specs; here they are driven through their props/events.
+// The section has its own spec; here it is driven through its props/events.
 vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseReviewerPreview.vue', () => ({
   default: {
     name: 'BaseReviewerPreview',
-    props: ['groups', 'pending', 'failed', 'updated', 'adHocMembers', 'adHocThreshold'],
+    props: ['groups', 'pending', 'failed', 'adHocMembers', 'adHocThreshold', 'previewUnavailable'],
     emits: ['update:adHocMembers', 'update:adHocThreshold'],
     template: '<div data-testid="reviewer-preview" />',
-  },
-}));
-vi.mock('@renderer/components/Transaction/Create/BaseTransaction/ReviewersChangedModal.vue', () => ({
-  default: {
-    name: 'ReviewersChangedModal',
-    props: ['show', 'groups'],
-    emits: ['confirm', 'cancel', 'update:show'],
-    template: '<div v-if="show" data-testid="reviewers-changed-modal" />',
   },
 }));
 vi.mock('@renderer/components/Transaction/TransactionProcessor', () => ({
@@ -134,7 +141,6 @@ vi.mock('@renderer/components/Transaction/TransactionProcessor', () => ({
       'onSubmitted',
       'onGroupSubmitted',
       'onLocalStored',
-      'onReviewersChanged',
     ],
     methods: {
       process(...args: unknown[]) {
@@ -165,10 +171,7 @@ const group = (id: number) => ({
   threshold: 1,
   members: [{ userId: id, userKeyId: id * 10 }],
 });
-const preview = (digest: string, ...ids: number[]): IReviewerPreview => ({
-  digest,
-  groups: ids.map(group),
-});
+const preview = (...ids: number[]): IReviewerPreview => ({ groups: ids.map(group) });
 
 function createTransferTransaction(validStart: Date, memo = '', payer = '0.0.2') {
   return new TransferTransaction()
@@ -201,11 +204,8 @@ const section = (wrapper: ReturnType<typeof mountBase>) =>
   wrapper.findComponent({ name: 'BaseReviewerPreview' });
 const header = (wrapper: ReturnType<typeof mountBase>) =>
   wrapper.findComponent({ name: 'TransactionHeaderControls' });
-const processor = (wrapper: ReturnType<typeof mountBase>) =>
-  wrapper.findComponent({ name: 'TransactionProcessor' });
-const lastReviewerOptions = () => mocks.processCalls.at(-1)?.[3] as
-  | { digest: string | null; adHoc: unknown }
-  | undefined;
+// process(request, observers, adHocReviewers)
+const lastAdHoc = () => mocks.processCalls.at(-1)?.[2];
 
 // Lets the mount-time 500ms settle plus the preview debounce and request.
 const settle = async () => {
@@ -213,19 +213,15 @@ const settle = async () => {
   await flushPromises();
 };
 
-const changed = (digest: string, ...ids: number[]): IReviewersChangedResponse => ({
-  statusCode: 409,
-  code: 'REVIEWERS_CHANGED',
-  mismatches: [{ index: 0, digest, groups: ids.map(group) }],
-});
-
 describe('BaseTransaction.vue – reviewers (feature on)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     mocks.flags.reviewer = true;
     mocks.org = { ...loggedInOrg };
     mocks.processCalls.length = 0;
-    getPreviewMock.mockReset().mockResolvedValue(preview('d1', 1));
+    mocks.groupAddCalls.length = 0;
+    mocks.fetchedAdHoc = undefined;
+    getPreviewMock.mockReset().mockResolvedValue(preview(1));
   });
 
   afterEach(() => {
@@ -283,7 +279,7 @@ describe('BaseTransaction.vue – reviewers (feature on)', () => {
       expect(header(wrapper).props('createButtonDisabled')).toBe(false);
     });
 
-    test('does not ask while the form cannot build a transaction yet, and does not hold create', async () => {
+    test('does not ask while the form cannot build a transaction yet', async () => {
       const wrapper = mountBase({
         createTransaction: ({ validStart }: { validStart: Date }) => {
           const tx = createTransferTransaction(validStart);
@@ -308,31 +304,90 @@ describe('BaseTransaction.vue – reviewers (feature on)', () => {
       expect(getPreviewMock).not.toHaveBeenCalled();
     });
 
-    test('is not shown for a custom request (processed as a group), and nothing is asked', async () => {
+    test('is shown for a custom request with the preview marked unavailable, and nothing is asked', async () => {
       const wrapper = mountBase({ customRequest: {} });
       await settle();
 
-      expect(section(wrapper).exists()).toBe(false);
+      expect(section(wrapper).exists()).toBe(true);
+      expect(wrapper.findComponent({ name: 'BaseReviewerPreview' }).props('previewUnavailable')).toBe(true);
       expect(getPreviewMock).not.toHaveBeenCalled();
+    });
+
+    test('is not marked unavailable for an ordinary create', async () => {
+      const wrapper = mountBase();
+      await settle();
+
+      expect(wrapper.findComponent({ name: 'BaseReviewerPreview' }).props('previewUnavailable')).toBeFalsy();
+    });
+  });
+
+  describe('groups', () => {
+    const members = [{ userId: 2, userKeyId: 20 }];
+    // addGroupItem(description, payerId, validStart, observers, adHocReviewers, isManual, path)
+    const adHocOf = (call: unknown[]) => call[4];
+
+    test('adding to a group carries the ad-hoc reviewers the creator chose', async () => {
+      const wrapper = mountBase();
+      await settle();
+      section(wrapper).vm.$emit('update:adHocMembers', members);
+      section(wrapper).vm.$emit('update:adHocThreshold', 1);
+      await flushPromises();
+
+      header(wrapper).vm.$emit('add-to-group');
+
+      expect(mocks.groupAddCalls).toHaveLength(1);
+      expect(adHocOf(mocks.groupAddCalls[0])).toEqual({ members, threshold: 1 });
+    });
+
+    test('adding to a group without ad-hoc reviewers carries none', async () => {
+      const wrapper = mountBase();
+      await settle();
+
+      header(wrapper).vm.$emit('add-to-group');
+
+      expect(adHocOf(mocks.groupAddCalls[0])).toBeNull();
+    });
+
+    test('carries no reviewers when the feature is off', async () => {
+      mocks.flags.reviewer = false;
+      const wrapper = mountBase();
+      await settle();
+
+      header(wrapper).vm.$emit('add-to-group');
+
+      expect(adHocOf(mocks.groupAddCalls[0])).toBeNull();
+    });
+
+    test('editing a group item restores the ad-hoc reviewers it was saved with', async () => {
+      mocks.fetchedAdHoc = { members, threshold: 1 };
+      const wrapper = mountBase();
+      await settle();
+
+      expect(section(wrapper).props('adHocMembers')).toEqual(members);
+      expect(section(wrapper).props('adHocThreshold')).toBe(1);
+    });
+
+    test('editing a group item with no saved reviewers leaves the picker empty', async () => {
+      mocks.fetchedAdHoc = null;
+      const wrapper = mountBase();
+      await settle();
+
+      expect(section(wrapper).props('adHocMembers')).toEqual([]);
+      expect(section(wrapper).props('adHocThreshold')).toBeNull();
     });
   });
 
   describe('Create button', () => {
-    test('is held while the reviewers are being worked out, then released', async () => {
-      let resolve!: (value: IReviewerPreview) => void;
-      getPreviewMock.mockReturnValue(new Promise(res => (resolve = res)));
+    test('is never held by the preview, even while it is loading', async () => {
+      getPreviewMock.mockReturnValue(new Promise(() => {}));
       const wrapper = mountBase();
 
-      expect(header(wrapper).props('createButtonDisabled')).toBe(true); // debouncing
+      expect(header(wrapper).props('createButtonDisabled')).toBe(false); // debouncing
       await vi.advanceTimersByTimeAsync(DEBOUNCE + 50);
-      expect(header(wrapper).props('createButtonDisabled')).toBe(true); // request in flight
-
-      resolve(preview('d1', 1));
-      await flushPromises();
-      expect(header(wrapper).props('createButtonDisabled')).toBe(false);
+      expect(header(wrapper).props('createButtonDisabled')).toBe(false); // request in flight
     });
 
-    test('is not held forever when the preview fails', async () => {
+    test('is not held when the preview fails', async () => {
       getPreviewMock.mockRejectedValue(new Error('down'));
       const wrapper = mountBase();
       await settle();
@@ -343,23 +398,24 @@ describe('BaseTransaction.vue – reviewers (feature on)', () => {
   });
 
   describe('creating', () => {
-    test('sends the digest of the preview the creator saw', async () => {
+    test('creates without waiting for the preview', async () => {
+      getPreviewMock.mockReturnValue(new Promise(() => {}));
       const wrapper = mountBase();
-      await settle();
 
       await submit(wrapper);
 
-      expect(lastReviewerOptions()?.digest).toBe('d1');
+      expect(mocks.processCalls).toHaveLength(1);
     });
 
-    test('sends no digest when the preview failed, so create skips the check', async () => {
+    test('creates when the preview failed', async () => {
       getPreviewMock.mockRejectedValue(new Error('down'));
       const wrapper = mountBase();
       await settle();
 
       await submit(wrapper);
 
-      expect(lastReviewerOptions()?.digest).toBeNull();
+      expect(mocks.processCalls).toHaveLength(1);
+      expect(lastAdHoc()).toBeNull();
     });
 
     test('sends no ad-hoc reviewers when none were added', async () => {
@@ -368,7 +424,7 @@ describe('BaseTransaction.vue – reviewers (feature on)', () => {
 
       await submit(wrapper);
 
-      expect(lastReviewerOptions()?.adHoc).toBeNull();
+      expect(lastAdHoc()).toBeNull();
     });
 
     test('sends ad-hoc reviewers with the threshold supplied explicitly, defaulting to everyone', async () => {
@@ -382,7 +438,7 @@ describe('BaseTransaction.vue – reviewers (feature on)', () => {
       section(wrapper).vm.$emit('update:adHocMembers', members);
       await submit(wrapper);
 
-      expect(lastReviewerOptions()?.adHoc).toEqual({ members, threshold: 2 });
+      expect(lastAdHoc()).toEqual({ members, threshold: 2 });
     });
 
     test('sends the threshold the creator picked', async () => {
@@ -397,96 +453,7 @@ describe('BaseTransaction.vue – reviewers (feature on)', () => {
       section(wrapper).vm.$emit('update:adHocThreshold', 1);
       await submit(wrapper);
 
-      expect(lastReviewerOptions()?.adHoc).toEqual({ members, threshold: 1 });
-    });
-  });
-
-  describe('when the reviewers changed before create went through (409)', () => {
-    const fireChanged = async (wrapper: ReturnType<typeof mountBase>, response: IReviewersChangedResponse) => {
-      (processor(wrapper).props('onReviewersChanged') as (r: IReviewersChangedResponse) => void)(
-        response,
-      );
-      await flushPromises();
-    };
-
-    test('shows the creator what the reviewers are now, and flags the update', async () => {
-      const wrapper = mountBase();
-      await settle();
-
-      await fireChanged(wrapper, changed('fresh', 4, 5));
-
-      expect((section(wrapper).props('groups') as { id: number }[]).map(g => g.id)).toEqual([4, 5]);
-      expect(section(wrapper).props('updated')).toBe(true);
-      expect(wrapper.find('[data-testid="reviewers-changed-modal"]').exists()).toBe(true);
-    });
-
-    test('creates nothing until the creator confirms', async () => {
-      const wrapper = mountBase();
-      await settle();
-      await submit(wrapper);
-      mocks.processCalls.length = 0;
-
-      await fireChanged(wrapper, changed('fresh', 4));
-
-      expect(mocks.processCalls).toHaveLength(0);
-    });
-
-    test('confirming creates again with the new digest, and closes the dialog', async () => {
-      const wrapper = mountBase();
-      await settle();
-      await fireChanged(wrapper, changed('fresh', 4));
-
-      wrapper.findComponent({ name: 'ReviewersChangedModal' }).vm.$emit('confirm');
-      await flushPromises();
-
-      expect(lastReviewerOptions()?.digest).toBe('fresh');
-      expect(wrapper.find('[data-testid="reviewers-changed-modal"]').exists()).toBe(false);
-    });
-
-    test('closing the dialog by other means also hides it, without creating', async () => {
-      const wrapper = mountBase();
-      await settle();
-      await fireChanged(wrapper, changed('fresh', 4));
-
-      wrapper.findComponent({ name: 'ReviewersChangedModal' }).vm.$emit('update:show', false);
-      await flushPromises();
-
-      expect(wrapper.find('[data-testid="reviewers-changed-modal"]').exists()).toBe(false);
-      expect(mocks.processCalls).toHaveLength(0);
-    });
-
-    test('cancelling closes the dialog without creating', async () => {
-      const wrapper = mountBase();
-      await settle();
-      await fireChanged(wrapper, changed('fresh', 4));
-
-      wrapper.findComponent({ name: 'ReviewersChangedModal' }).vm.$emit('cancel');
-      await flushPromises();
-
-      expect(wrapper.find('[data-testid="reviewers-changed-modal"]').exists()).toBe(false);
-      expect(mocks.processCalls).toHaveLength(0);
-    });
-
-    test('keeps the ad-hoc reviewers the creator chose through the conflict', async () => {
-      const wrapper = mountBase();
-      await settle();
-      const members = [{ userId: 2, userKeyId: 20 }];
-      section(wrapper).vm.$emit('update:adHocMembers', members);
-      await fireChanged(wrapper, changed('fresh', 4));
-
-      wrapper.findComponent({ name: 'ReviewersChangedModal' }).vm.$emit('confirm');
-      await flushPromises();
-
-      expect(lastReviewerOptions()?.adHoc).toEqual({ members, threshold: 1 });
-    });
-
-    test('ignores a conflict that carries no items', async () => {
-      const wrapper = mountBase();
-      await settle();
-
-      await fireChanged(wrapper, { statusCode: 409, code: 'REVIEWERS_CHANGED', mismatches: [] });
-
-      expect(wrapper.find('[data-testid="reviewers-changed-modal"]').exists()).toBe(false);
+      expect(lastAdHoc()).toEqual({ members, threshold: 1 });
     });
   });
 });
@@ -497,19 +464,18 @@ describe('BaseTransaction.vue – reviewers (feature off)', () => {
     mocks.flags.reviewer = false;
     mocks.org = { ...loggedInOrg };
     mocks.processCalls.length = 0;
-    getPreviewMock.mockReset().mockResolvedValue(preview('d1', 1));
+    getPreviewMock.mockReset().mockResolvedValue(preview(1));
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  test('shows nothing, asks nothing, and never holds create', async () => {
+  test('shows nothing and asks nothing', async () => {
     const wrapper = mountBase();
     await settle();
 
     expect(section(wrapper).exists()).toBe(false);
-    expect(wrapper.find('[data-testid="reviewers-changed-modal"]').exists()).toBe(false);
     expect(getPreviewMock).not.toHaveBeenCalled();
     expect(header(wrapper).props('createButtonDisabled')).toBe(false);
   });
@@ -521,6 +487,6 @@ describe('BaseTransaction.vue – reviewers (feature off)', () => {
     await submit(wrapper);
 
     expect(mocks.processCalls).toHaveLength(1);
-    expect(mocks.processCalls[0][3]).toBeUndefined();
+    expect(mocks.processCalls[0][2]).toBeUndefined();
   });
 });

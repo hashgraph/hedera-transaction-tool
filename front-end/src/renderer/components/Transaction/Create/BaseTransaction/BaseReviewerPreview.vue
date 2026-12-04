@@ -17,7 +17,9 @@ defineProps<{
   groups: IReviewerPreviewGroup[];
   pending: boolean;
   failed: boolean;
-  updated: boolean;
+  // The form creates many transactions (e.g. multiple account update), each matching its own
+  // groups, so there is nothing single to preview. Only the ad-hoc reviewers are editable.
+  previewUnavailable?: boolean;
 }>();
 
 /* Model */
@@ -75,16 +77,25 @@ const handleThresholdSelect = (value: number) => {
   <div class="form-group col-12 col-xxxl-8" data-testid="section-reviewers">
     <label class="form-label">Reviewers</label>
 
-    <p v-if="failed" class="text-small text-warning mb-2" data-testid="text-reviewers-failed">
+    <p
+      v-if="previewUnavailable"
+      class="text-small text-muted mb-3"
+      data-testid="text-preview-unavailable"
+    >
+      Reviewers matched to each account are assigned automatically when you submit and can't be
+      previewed for multi-account updates. Reviewers you add here are applied to every account.
+    </p>
+
+    <p
+      v-if="failed && !previewUnavailable"
+      class="text-small text-warning mb-2"
+      data-testid="text-reviewers-failed"
+    >
       Couldn't load the reviewers for this transaction. You can still create it.
     </p>
 
-    <p v-if="updated" class="text-small mb-2" data-testid="text-reviewers-updated">
-      <i class="bi bi-info-circle me-1"></i>Reviewers updated
-    </p>
-
     <!-- Auto-matched groups: read-only, the creator cannot remove them -->
-    <div class="mb-3" data-testid="list-matched-groups">
+    <div v-if="!previewUnavailable" class="mb-3" data-testid="list-matched-groups">
       <div
         v-for="group in groups"
         :key="group.id"

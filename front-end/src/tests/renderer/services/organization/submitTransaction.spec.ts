@@ -25,9 +25,8 @@ describe('submitTransaction', () => {
   });
 
   const submit = (...reviewerArgs: [
-    reviewerDigest?: string,
-    reviewers?: Parameters<typeof submitTransaction>[10],
-    observerUsers?: Parameters<typeof submitTransaction>[11],
+    reviewers?: Parameters<typeof submitTransaction>[9],
+    observerUsers?: Parameters<typeof submitTransaction>[10],
   ]) => submitTransaction(SERVER, 'name', 'desc', 'aabb', 'testnet', 'sig', 3, false, null, ...reviewerArgs);
   const body = () => vi.mocked(axiosWithCredentials.post).mock.calls[0][1] as Record<string, unknown>;
 
@@ -39,19 +38,17 @@ describe('submitTransaction', () => {
   test('sends no reviewer fields when none are given (older back-ends and the feature off)', async () => {
     await submit();
 
-    expect(body().reviewerDigest).toBeUndefined();
     expect(body().reviewers).toBeUndefined();
     expect(body().observerUsers).toBeUndefined();
   });
 
-  test('sends the digest, ad-hoc reviewers with an explicit threshold, and observers in the create request', async () => {
+  test('sends ad-hoc reviewers with an explicit threshold, and observers, in the create request', async () => {
     const reviewers = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
 
-    await submit('digest-1', reviewers, [{ userId: 5 }]);
+    await submit(reviewers, [{ userId: 5 }]);
 
     expect(body()).toEqual(
       expect.objectContaining({
-        reviewerDigest: 'digest-1',
         reviewers,
         observerUsers: [{ userId: 5 }],
       }),

@@ -58,9 +58,9 @@ type Props = {
   groups?: IReviewerPreviewGroup[];
   pending?: boolean;
   failed?: boolean;
-  updated?: boolean;
   adHocMembers?: IReviewerPreviewMember[];
   adHocThreshold?: number | null;
+  previewUnavailable?: boolean;
 };
 
 function mountPreview(props: Props = {}) {
@@ -69,7 +69,6 @@ function mountPreview(props: Props = {}) {
       groups: [],
       pending: false,
       failed: false,
-      updated: false,
       adHocMembers: [],
       adHocThreshold: null,
       ...props,
@@ -92,6 +91,42 @@ describe('BaseReviewerPreview.vue', () => {
   beforeEach(() => {
     state.userId = 1;
     state.emails = { 1: 'me@org.test', 2: 'ann@org.test', 3: 'bob@org.test' };
+  });
+
+  describe('preview unavailable (many transactions from one form)', () => {
+    test('explains that matched reviewers are assigned on submit and ad-hoc ones apply to every account', () => {
+      const wrapper = mountLinked({ previewUnavailable: true });
+
+      const text = wrapper.get('[data-testid="text-preview-unavailable"]').text();
+      expect(text).toContain("can't be previewed");
+      expect(text).toContain('applied to every account');
+    });
+
+    test('hides the matched groups and the empty-state and failed lines', () => {
+      const wrapper = mountLinked({
+        previewUnavailable: true,
+        groups: [group(7, [2], 1)],
+        failed: true,
+      });
+
+      expect(wrapper.find('[data-testid="list-matched-groups"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="text-reviewers-failed"]').exists()).toBe(false);
+    });
+
+    test('still lets the creator add and remove ad-hoc reviewers', async () => {
+      const wrapper = mountLinked({ previewUnavailable: true, adHocMembers: [member(2)] });
+
+      expect(wrapper.find('[data-testid="li-adhoc-reviewer-2"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="button-add-reviewer"]').exists()).toBe(true);
+      await wrapper.get('[data-testid="button-remove-adhoc-reviewer-2"]').trigger('click');
+      expect(wrapper.find('[data-testid="li-adhoc-reviewer-2"]').exists()).toBe(false);
+    });
+
+    test('does not show the unavailable message for an ordinary preview', () => {
+      const wrapper = mountLinked();
+
+      expect(wrapper.find('[data-testid="text-preview-unavailable"]').exists()).toBe(false);
+    });
   });
 
   describe('matched groups', () => {
@@ -159,11 +194,6 @@ describe('BaseReviewerPreview.vue', () => {
       const wrapper = mountLinked({ adHocMembers: [member(2)] });
 
       expect(wrapper.find('[data-testid="text-no-reviewers"]').exists()).toBe(false);
-    });
-
-    test('shows the persistent "Reviewers updated" line only when updated', () => {
-      expect(mountLinked({ updated: true }).find('[data-testid="text-reviewers-updated"]').exists()).toBe(true);
-      expect(mountLinked({ updated: false }).find('[data-testid="text-reviewers-updated"]').exists()).toBe(false);
     });
   });
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TransactionApproverDto } from '@shared/interfaces/organization/approvers';
+import type { IAdHocReviewers } from '@shared/interfaces';
 import type { KeyList, Transaction } from '@hiero-ledger/sdk';
 
 import useTransactionGroupStore from '@renderer/stores/storeTransactionGroup';
@@ -21,7 +21,12 @@ const props = defineProps<{
 const transactionGroup = useTransactionGroupStore();
 
 /* Emits */
-const emit = defineEmits(['fetchedDescription', 'fetchedPayerAccountId', 'fetchedIsManual']);
+const emit = defineEmits([
+  'fetchedDescription',
+  'fetchedPayerAccountId',
+  'fetchedIsManual',
+  'fetchedAdHocReviewers',
+]);
 
 /* Composables */
 const router = useRouter();
@@ -43,7 +48,7 @@ const buildActionData = (
   payerId: string,
   validStart: Date,
   observers: number[],
-  approvers: TransactionApproverDto[],
+  adHocReviewers: IAdHocReviewers | null,
   isManual: boolean,
 ) => {
   const [type, transactionBytes, keys] = getTransactionData();
@@ -63,7 +68,7 @@ const buildActionData = (
     groupId,
     keyList: keys,
     observers,
-    approvers,
+    adHocReviewers,
     payerAccountId: payerId,
     validStart,
     description,
@@ -76,12 +81,12 @@ const addGroupItem = (
   payerId: string,
   validStart: Date,
   observers: number[],
-  approvers: TransactionApproverDto[],
+  adHocReviewers: IAdHocReviewers | null,
   isManual: boolean,
   path?: string,
 ) => {
   transactionGroup.addGroupItem(
-    buildActionData('add', description, payerId, validStart, observers, approvers, isManual),
+    buildActionData('add', description, payerId, validStart, observers, adHocReviewers, isManual),
   );
   path ? router.push(path) : router.push({ name: 'createTransactionGroup' });
 };
@@ -91,12 +96,12 @@ const editGroupItem = (
   payerId: string,
   validStart: Date,
   observers: number[],
-  approvers: TransactionApproverDto[],
+  adHocReviewers: IAdHocReviewers | null,
   isManual: boolean,
   path?: string,
 ) => {
   transactionGroup.editGroupItem(
-    buildActionData('edit', description, payerId, validStart, observers, approvers, isManual),
+    buildActionData('edit', description, payerId, validStart, observers, adHocReviewers, isManual),
   );
   path ? router.push(path) : router.push({ name: 'createTransactionGroup' });
 };
@@ -115,6 +120,7 @@ onMounted(async () => {
     emit('fetchedDescription', groupItem.description);
     emit('fetchedPayerAccountId', groupItem.payerAccountId);
     emit('fetchedIsManual', groupItem.isManual ?? false);
+    emit('fetchedAdHocReviewers', groupItem.adHocReviewers ?? null);
   }
 });
 </script>
