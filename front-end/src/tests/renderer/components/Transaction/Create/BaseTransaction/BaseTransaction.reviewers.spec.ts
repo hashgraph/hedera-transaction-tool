@@ -53,7 +53,8 @@ vi.mock('@renderer/stores/storeNetwork', () => ({
 vi.mock('@renderer/stores/storeNextTransactionV2.ts', () => ({
   default: () => ({ routeDown: vi.fn() }),
 }));
-vi.mock('@renderer/services/transactionDraftsService', () => ({
+vi.mock('@renderer/services/transactionDraftsService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@renderer/services/transactionDraftsService')>()),
   addDraft: vi.fn(),
   updateDraft: vi.fn(),
 }));

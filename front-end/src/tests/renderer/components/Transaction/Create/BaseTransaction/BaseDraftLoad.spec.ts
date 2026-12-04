@@ -22,7 +22,8 @@ vi.mock('@renderer/stores/storeTransactionGroup', () => ({
   default: () => ({ groupItems: mocks.groupItems }),
 }));
 
-vi.mock('@renderer/services/transactionDraftsService', () => ({
+vi.mock('@renderer/services/transactionDraftsService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@renderer/services/transactionDraftsService')>()),
   getDraft: mocks.getDraft,
 }));
 
@@ -74,7 +75,26 @@ describe('BaseDraftLoad', () => {
     expect(mocks.getTransactionFromBytes).toHaveBeenCalledWith('0x1234');
     expect(setContentsSpy).not.toHaveBeenCalled();
     expect(Array.from(transaction.contents ?? [])).toEqual([1, 2, 3]);
-    expect(wrapper.emitted('draft-loaded')?.[0]).toEqual([transaction, 'draft description', true]);
+    expect(wrapper.emitted('draft-loaded')?.[0]).toEqual([transaction, 'draft description', true, [], null]);
+  });
+
+  test('emits the observers and ad-hoc reviewers saved with the draft', async () => {
+    const transaction = makeNonEmptyFileTransaction(FileCreateTransaction);
+    const adHoc = { members: [{ userId: 4 }], threshold: 1 };
+    mocks.routeQuery = { draftId: 'draft-1' };
+    mocks.getDraft.mockResolvedValue({
+      transactionBytes: '0x1234',
+      description: 'd',
+      submitManually: false,
+      observers: '[2,3]',
+      adHocReviewers: JSON.stringify(adHoc),
+    });
+    mocks.getTransactionFromBytes.mockReturnValue(transaction);
+
+    const wrapper = mount(BaseDraftLoad, { props: { transactionCtor: FileCreateTransaction } });
+    await flushPromises();
+
+    expect(wrapper.emitted('draft-loaded')?.[0]).toEqual([transaction, 'd', false, [2, 3], adHoc]);
   });
 
   test('defaults submitManually to false for drafts saved before the column existed', async () => {
@@ -86,7 +106,7 @@ describe('BaseDraftLoad', () => {
     const wrapper = mount(BaseDraftLoad, { props: { transactionCtor: FileCreateTransaction } });
     await flushPromises();
 
-    expect(wrapper.emitted('draft-loaded')?.[0]).toEqual([transaction, 'old draft', false]);
+    expect(wrapper.emitted('draft-loaded')?.[0]).toEqual([transaction, 'old draft', false, [], null]);
   });
 
   test('emits submitManually false when loading an item from a group', async () => {
@@ -99,6 +119,6 @@ describe('BaseDraftLoad', () => {
     await flushPromises();
 
     expect(mocks.getDraft).not.toHaveBeenCalled();
-    expect(wrapper.emitted('draft-loaded')?.[0]).toEqual([transaction, 'item', false]);
+    expect(wrapper.emitted('draft-loaded')?.[0]).toEqual([transaction, 'item', false, [], null]);
   });
 });

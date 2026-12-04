@@ -74,6 +74,19 @@ describe('transactionGroupsService.updateGroup', () => {
     expect(drafts.map((d: any) => d.submitManually)).toEqual([true, false, false]);
   });
 
+  test('persists observers and ad-hoc reviewers as JSON on each draft', async () => {
+    const adHoc = { members: [{ userId: 4 }], threshold: 1 };
+    await updateGroup('g-1', 'user-1', { description: 'd' }, [
+      storeItem({ observers: [2, 3], adHocReviewers: adHoc as any }),
+      storeItem(),
+    ]);
+
+    const drafts = api.transactionGroups.updateGroupWithItems.mock.calls[0][2];
+    expect(drafts[0].observers).toBe('[2,3]');
+    expect(JSON.parse(drafts[0].adHocReviewers)).toEqual(adHoc);
+    expect(drafts[1].adHocReviewers).toBeNull();
+  });
+
   test('wraps a failure from the main process instead of leaving it to surface raw', async () => {
     api.transactionGroups.updateGroupWithItems.mockRejectedValue(new Error('boom'));
 
@@ -112,6 +125,21 @@ describe('transactionGroupsService.addGroupWithDrafts', () => {
     const created = api.transactionDrafts.addDraft.mock.calls.map((c: any) => c[0]);
     expect(created.map((d: any) => d.submitManually)).toEqual([true, false, false]);
     expect(api.transactionGroups.addGroupItem).toHaveBeenCalledTimes(3);
+  });
+
+  test('persists observers and ad-hoc reviewers as JSON on each draft', async () => {
+    const adHoc = { members: [{ userId: 4 }], threshold: 1 };
+    await addGroupWithDrafts(
+      'user-1',
+      'desc',
+      false,
+      [storeItem({ observers: [2], adHocReviewers: adHoc as any })],
+      new Date(1000),
+    );
+
+    const created = api.transactionDrafts.addDraft.mock.calls[0][0];
+    expect(created.observers).toBe('[2]');
+    expect(JSON.parse(created.adHocReviewers)).toEqual(adHoc);
   });
 
   test('wraps a failure while saving the drafts', async () => {

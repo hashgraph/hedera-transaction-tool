@@ -7,7 +7,7 @@ import { defineStore } from 'pinia';
 import { KeyList, PublicKey, Transaction } from '@hiero-ledger/sdk';
 import { Prisma } from '@prisma/client';
 
-import { getDrafts } from '@renderer/services/transactionDraftsService';
+import { getDrafts, parseDraftReviewerData } from '@renderer/services/transactionDraftsService';
 import {
   addGroupWithDrafts,
   getGroup,
@@ -26,7 +26,7 @@ export interface GroupItem {
   groupId?: string;
   keyList: string[];
   observers: number[];
-  // Reviewers added on the create form. Held in memory only, like observers (see TODO below).
+  // Reviewers added on the create form.
   adHocReviewers?: IAdHocReviewers | null;
   payerAccountId: string;
   validStart: Date;
@@ -87,7 +87,6 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
   const sequential = ref(false);
   const modified = ref(false);
 
-  // TODO: keylists, observers and reviewers must be saved in local drafts
   /* Actions */
   async function fetchGroup(id: string, findArgs: Prisma.TransactionDraftFindManyArgs) {
     if (modified.value) {
@@ -120,7 +119,7 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
           groupId: id,
           seq: item.seq,
           keyList: [],
-          observers: [],
+          ...parseDraftReviewerData(draft),
           payerAccountId: transaction.transactionId?.accountId?.toString() as string,
           validStart: transaction.transactionId?.validStart?.toDate() as Date,
           description: draft.description,

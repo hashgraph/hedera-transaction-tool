@@ -1,3 +1,5 @@
+import type { IAdHocReviewers } from '@shared/interfaces';
+
 import { Prisma } from '@prisma/client';
 
 import { commonIPCHandler } from '@renderer/utils';
@@ -5,6 +7,34 @@ import { type TransactionDraft } from '@prisma/client';
 import { getTransactionType } from '../utils/sdk/transactions';
 
 /* Transaction Drafts Service */
+
+/* Observers and ad-hoc reviewers are stored as JSON on the draft row. Rows saved before these
+ * columns existed hold null. */
+export interface DraftReviewerData {
+  observers?: number[];
+  adHocReviewers?: IAdHocReviewers | null;
+}
+
+export const serializeDraftReviewerData = (data: DraftReviewerData) => ({
+  observers: JSON.stringify(data.observers ?? []),
+  adHocReviewers: data.adHocReviewers ? JSON.stringify(data.adHocReviewers) : null,
+});
+
+const parseJson = <T>(value: string | null | undefined): T | null => {
+  if (!value) return null;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return null;
+  }
+};
+
+export const parseDraftReviewerData = (
+  draft: Pick<TransactionDraft, 'observers' | 'adHocReviewers'>,
+): { observers: number[]; adHocReviewers: IAdHocReviewers | null } => ({
+  observers: parseJson<number[]>(draft.observers) ?? [],
+  adHocReviewers: parseJson<IAdHocReviewers>(draft.adHocReviewers),
+});
 
 /* Get raw drafts */
 export const getDrafts = async (findArgs: Prisma.TransactionDraftFindManyArgs) =>
@@ -23,6 +53,7 @@ export const addDraft = async (
   description: string,
   details?: string,
   submitManually = false,
+  reviewerData: DraftReviewerData = {},
 ): Promise<TransactionDraft> => {
   const transactionDraft: Prisma.TransactionDraftUncheckedCreateInput = {
     created_at: new Date(),
@@ -33,6 +64,7 @@ export const addDraft = async (
     description: description || '',
     details: details || null,
     submitManually,
+    ...serializeDraftReviewerData(reviewerData),
   };
 
   return await commonIPCHandler(async () => {

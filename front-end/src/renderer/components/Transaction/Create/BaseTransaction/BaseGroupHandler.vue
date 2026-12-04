@@ -26,6 +26,7 @@ const emit = defineEmits([
   'fetchedPayerAccountId',
   'fetchedIsManual',
   'fetchedAdHocReviewers',
+  'fetchedObservers',
 ]);
 
 /* Composables */
@@ -121,6 +122,7 @@ onMounted(async () => {
     emit('fetchedPayerAccountId', groupItem.payerAccountId);
     emit('fetchedIsManual', groupItem.isManual ?? false);
     emit('fetchedAdHocReviewers', groupItem.adHocReviewers ?? null);
+    emit('fetchedObservers', groupItem.observers ?? []);
   }
 });
 </script>

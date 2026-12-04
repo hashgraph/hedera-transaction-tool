@@ -60,7 +60,7 @@ import useNextTransactionV2, {
   type TransactionNodeId,
 } from '@renderer/stores/storeNextTransactionV2.ts';
 import { useRoute, useRouter } from 'vue-router';
-import { addDraft, updateDraft } from '@renderer/services/transactionDraftsService';
+import { addDraft, serializeDraftReviewerData, updateDraft } from '@renderer/services/transactionDraftsService';
 
 /* Types */
 export type CreateTransactionFunc<T> = (commonData: TransactionCommonData) => T;
@@ -215,9 +215,19 @@ const hasSubmitManuallyChanged = computed(
   () => submitManually.value !== initialSubmitManually.value,
 );
 
+const reviewerDataKey = computed(() =>
+  JSON.stringify({ observers: observers.value, adHocReviewers: adHocReviewers.value }),
+);
+const initialReviewerData = ref(reviewerDataKey.value);
+
+const hasReviewerDataChanged = computed(() => reviewerDataKey.value !== initialReviewerData.value);
+
 const hasDataChanged = computed(
   () =>
-    hasTransactionChanged.value || hasDescriptionChanged.value || hasSubmitManuallyChanged.value,
+    hasTransactionChanged.value ||
+    hasDescriptionChanged.value ||
+    hasSubmitManuallyChanged.value ||
+    hasReviewerDataChanged.value,
 );
 
 const isNodeCreationPrivRequired = computed(() => {
@@ -247,12 +257,15 @@ const handleDraftLoaded = async (
   transaction: T,
   loadedDescription: string,
   loadedSubmitManually = false,
+  loadedObservers: number[] = [],
+  loadedAdHocReviewers: IAdHocReviewers | null = null,
 ): Promise<void> => {
   initialTransaction.value = transaction;
   description.value = loadedDescription;
   initialDescription.value = loadedDescription;
   submitManually.value = loadedSubmitManually;
   initialSubmitManually.value = loadedSubmitManually;
+  applyReviewerData(loadedObservers, loadedAdHocReviewers);
 
   const txData = getTransactionCommonData(transaction);
   payerData.accountId.value = txData.payerId;
@@ -391,9 +404,21 @@ function handleFetchedPayerAccountId(fetchedPayerAccountId: string) {
   payerData.accountId.value = fetchedPayerAccountId;
 }
 
-function handleFetchedAdHocReviewers(fetched: IAdHocReviewers | null) {
+// Sets the observers and ad-hoc reviewers from a saved draft or group item, and takes them as the
+// baseline for the unsaved-changes check.
+function applyReviewerData(fetchedObservers: number[], fetched: IAdHocReviewers | null) {
+  observers.value = [...fetchedObservers];
   adHocMembers.value = fetched?.members ?? [];
   adHocThreshold.value = fetched?.threshold ?? null;
+  initialReviewerData.value = reviewerDataKey.value;
+}
+
+function handleFetchedAdHocReviewers(fetched: IAdHocReviewers | null) {
+  applyReviewerData(observers.value, fetched);
+}
+
+function handleFetchedObservers(fetched: number[]) {
+  applyReviewerData(fetched, adHocReviewers.value);
 }
 
 function handleFetchedIsManual(fetchedIsManual: boolean) {
@@ -421,6 +446,10 @@ const saveDraft = async (): Promise<void> => {
       transactionBytes: transactionBytes.toString(),
       description: description.value,
       submitManually: submitManually.value,
+      ...serializeDraftReviewerData({
+        observers: observers.value,
+        adHocReviewers: adHocReviewers.value,
+      }),
     });
     isDraftSaved.value = true;
     toastManager.success('Draft updated');
@@ -433,6 +462,7 @@ const saveDraft = async (): Promise<void> => {
       description.value,
       undefined,
       submitManually.value,
+      { observers: observers.value, adHocReviewers: adHocReviewers.value },
     );
     isDraftSaved.value = true;
     toastManager.success('Draft saved');
@@ -620,6 +650,7 @@ defineExpose({
       @fetched-payer-account-id="handleFetchedPayerAccountId"
       @fetched-is-manual="handleFetchedIsManual"
       @fetched-ad-hoc-reviewers="handleFetchedAdHocReviewers"
+      @fetched-observers="handleFetchedObservers"
     />
 
     <BaseTransactionModal
@@ -629,6 +660,8 @@ defineExpose({
       :get-transaction="() => createTransaction({ ...data } as TransactionCommonData)"
       :description="description || ''"
       :submit-manually="submitManually"
+      :observers="observers"
+      :ad-hoc-reviewers="adHocReviewers"
       :has-data-changed="hasDataChanged"
     />
   </div>
