@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { IAdHocReviewers } from '@shared/interfaces';
+
 import { type Transaction } from '@hiero-ledger/sdk';
 
 import { computed, ref } from 'vue';
@@ -17,6 +19,7 @@ import {
   addDraft,
   draftExists,
   getDraft,
+  serializeDraftReviewerData,
   updateDraft,
 } from '@renderer/services/transactionDraftsService';
 import { getTransactionFromBytes, isUserLoggedIn } from '@renderer/utils';
@@ -32,6 +35,8 @@ const props = defineProps<{
   getTransaction: () => Transaction;
   description: string;
   submitManually?: boolean;
+  observers?: number[];
+  adHocReviewers?: IAdHocReviewers | null;
   hasDataChanged: boolean;
 }>();
 
@@ -57,6 +62,11 @@ const emit = defineEmits<{
 }>();
 
 /* Computed */
+const reviewerData = computed(() => ({
+  observers: props.observers,
+  adHocReviewers: props.adHocReviewers,
+}));
+
 const isFromSingleTransaction = computed(() =>
   Boolean(route.query.draftId && route.query.group != 'true'),
 );
@@ -102,6 +112,7 @@ const handleSingleTransaction = async () => {
           transactionBytes: transactionBytes.toString(),
           description: props.description,
           submitManually: props.submitManually,
+          ...serializeDraftReviewerData(reviewerData.value),
         });
         toastManager.success('Draft updated');
         await router.push(redirectPath.value);
@@ -121,6 +132,7 @@ async function sendAddDraft(userId: string, transactionBytes: Uint8Array) {
     props.description,
     undefined,
     props.submitManually,
+    reviewerData.value,
   );
   toastManager.success('Draft saved');
   await router.push(redirectPath.value);

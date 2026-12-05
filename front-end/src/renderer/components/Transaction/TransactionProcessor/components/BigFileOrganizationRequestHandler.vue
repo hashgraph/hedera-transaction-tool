@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { freeze } from '@renderer/services/transactionService';
-import type { TransactionApproverDto } from '@shared/interfaces';
+import type { IAdHocReviewers } from '@shared/interfaces';
 import type { GroupItem } from '@renderer/stores/storeTransactionGroup';
 import {
-  addApprovers,
   addObservers,
   type ApiGroupItem,
   type IGroup,
 } from '@renderer/services/organization';
+import { FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 import { TransactionRequest, type Handler, type Processable } from '..';
 
 import { ref } from 'vue';
@@ -45,7 +45,8 @@ const FIRST_CHUNK_SIZE_BYTES = 100;
 /* Props */
 const props = defineProps<{
   observers: number[];
-  approvers: TransactionApproverDto[];
+  // Applied to every generated item so the whole upload is reviewed.
+  adHocReviewers?: IAdHocReviewers | null;
 }>();
 
 /* Emits */
@@ -148,7 +149,7 @@ function createGroupItem(transaction: Transaction, transactionKey: Key, seq: str
   const transactionBytes = transaction.toBytes();
 
   return {
-    approvers: props.approvers,
+    adHocReviewers: props.adHocReviewers,
     description: '',
     keyList: flattenKeyList(transactionKey).map(pk => pk.toStringRaw()),
     observers: props.observers,
@@ -211,6 +212,12 @@ async function submitGroup(groupItems: GroupItem[], signature: string[], keyToSi
         signature: signature[i],
         creatorKeyId:
           user.selectedOrganization.userKeys.find(k => k.publicKey === keyToSignWith)?.id || -1,
+        ...(FEATURE_REVIEWER_ENABLED
+          ? {
+              reviewers: groupItem.adHocReviewers ?? undefined,
+              observerUsers: props.observers.map(userId => ({ userId })),
+            }
+          : {}),
       },
     });
   }
@@ -223,8 +230,10 @@ async function submitGroup(groupItems: GroupItem[], signature: string[], keyToSi
       true,
       apiGroupItems,
     );
-    const group = await getTransactionGroupById(user.selectedOrganization.serverUrl, id, false);
-    await safeAwait(submitApproversObservers(group));
+    if (!FEATURE_REVIEWER_ENABLED) {
+      const group = await getTransactionGroupById(user.selectedOrganization.serverUrl, id, false);
+      await safeAwait(submitObservers(group));
+    }
     emit('transaction:group:submit:success', id);
   } catch (error) {
     emit('transaction:group:submit:fail', error);
@@ -232,25 +241,16 @@ async function submitGroup(groupItems: GroupItem[], signature: string[], keyToSi
   }
 }
 
-async function submitApproversObservers(group: IGroup) {
+// Legacy path (reviewer feature off): observers are uploaded after the group is created.
+async function submitObservers(group: IGroup) {
   assertIsLoggedInOrganization(user.selectedOrganization);
   const serverUrl = user.selectedOrganization.serverUrl;
 
-  const promises = group.groupItems.map(groupItem => {
-    const observerPromise =
-      props.observers?.length > 0
-        ? addObservers(serverUrl, groupItem.transactionId, props.observers)
-        : Promise.resolve();
+  if (!props.observers || props.observers.length === 0) return;
 
-    const approverPromise =
-      props.approvers?.length > 0
-        ? addApprovers(serverUrl, groupItem.transactionId, props.approvers)
-        : Promise.resolve();
-
-    return Promise.allSettled([observerPromise, approverPromise]);
-  });
-
-  await Promise.allSettled(promises);
+  await Promise.allSettled(
+    group.groupItems.map(groupItem => addObservers(serverUrl, groupItem.transactionId, props.observers)),
+  );
 }
 
 /* Expose */

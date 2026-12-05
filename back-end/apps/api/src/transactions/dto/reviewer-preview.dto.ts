@@ -48,12 +48,4 @@ export class ReviewerPreviewDto {
   @Expose()
   @Type(() => ReviewerPreviewGroupDto)
   groups!: ReviewerPreviewGroupDto[];
-
-  @ApiProperty({
-    description:
-      'Opaque digest of the matched groups. Send it back as reviewerDigest when creating ' +
-      'the transaction; create fails with 409 if the matched groups changed in the meantime.',
-  })
-  @Expose()
-  digest!: string;
 }

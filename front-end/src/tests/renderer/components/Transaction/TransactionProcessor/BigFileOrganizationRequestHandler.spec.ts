@@ -15,9 +15,20 @@ import {
 } from '@hiero-ledger/sdk';
 
 const mocks = vi.hoisted(() => ({
+  flags: { reviewer: false },
   sign: vi.fn(),
   freeze: vi.fn(),
 }));
+
+vi.mock('@shared/constants', async importOriginal => {
+  const actual = await importOriginal<typeof import('@shared/constants')>();
+  return {
+    ...actual,
+    get FEATURE_REVIEWER_ENABLED() {
+      return mocks.flags.reviewer;
+    },
+  };
+});
 
 vi.mock('@renderer/composables/usePersonalPassword', () => ({
   default: vi.fn(() => ({
@@ -33,7 +44,6 @@ vi.mock('@renderer/services/keyPairService', async importOriginal => ({
 
 vi.mock('@renderer/services/organization', () => ({
   addObservers: vi.fn().mockResolvedValue(undefined),
-  addApprovers: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@renderer/services/organization/transactionGroup', () => ({
@@ -113,11 +123,12 @@ describe('BigFileOrganizationRequestHandler.vue', () => {
     submitGroupMock.mockReset().mockResolvedValue({ id: 3 } as never);
     mocks.sign.mockReset().mockImplementation((bytes: Uint8Array) => new Uint8Array([bytes[0]]));
     mocks.freeze.mockReset().mockImplementation(freezeBytes);
+    mocks.flags.reviewer = false;
   });
 
   test('freezes the update and append items, signs the frozen bytes and submits those same bytes', async () => {
     const wrapper = mount(BigFileOrganizationRequestHandler, {
-      props: { observers: [], approvers: [] },
+      props: { observers: [] },
     });
     await (wrapper.vm as unknown as { handle: (r: unknown) => Promise<void> }).handle(
       buildRequest(),
@@ -142,7 +153,7 @@ describe('BigFileOrganizationRequestHandler.vue', () => {
     mocks.freeze.mockRejectedValue(err);
 
     const wrapper = mount(BigFileOrganizationRequestHandler, {
-      props: { observers: [], approvers: [] },
+      props: { observers: [] },
     });
     await expect(
       (wrapper.vm as unknown as { handle: (r: unknown) => Promise<void> }).handle(buildRequest()),
@@ -150,5 +161,56 @@ describe('BigFileOrganizationRequestHandler.vue', () => {
 
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(submitGroupMock).not.toHaveBeenCalled();
+  });
+
+  describe('reviewer feature on', () => {
+    const adHoc = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+    const run = (props: Record<string, unknown>) => {
+      const wrapper = mount(BigFileOrganizationRequestHandler, {
+        props: { observers: [], ...props },
+      });
+      const handle = (wrapper.vm as unknown as { handle: (r: unknown) => Promise<void> }).handle;
+      return { wrapper, done: handle(buildRequest()) };
+    };
+
+    beforeEach(() => {
+      mocks.flags.reviewer = true;
+    });
+
+    test('sends the ad-hoc reviewers and observers on both generated items', async () => {
+      const { wrapper, done } = run({ observers: [5], adHocReviewers: adHoc });
+      await done;
+
+      const items = submitGroupMock.mock.calls[0][4];
+      expect(items).toHaveLength(2);
+      for (const item of items) {
+        expect(item.transaction.reviewers).toEqual(adHoc);
+        expect(item.transaction.observerUsers).toEqual([{ userId: 5 }]);
+      }
+      expect(wrapper.emitted('transaction:group:submit:success')).toEqual([[3]]);
+    });
+
+    test('sends no ad-hoc reviewers when none were added', async () => {
+      const { done } = run({ observers: [5] });
+      await done;
+
+      for (const item of submitGroupMock.mock.calls[0][4]) {
+        expect(item.transaction.reviewers).toBeUndefined();
+      }
+    });
+  });
+
+  test('sends none of the reviewer fields when the feature is off', async () => {
+    const wrapper = mount(BigFileOrganizationRequestHandler, {
+      props: { observers: [5], adHocReviewers: { members: [], threshold: 1 } },
+    });
+    await (wrapper.vm as unknown as { handle: (r: unknown) => Promise<void> }).handle(
+      buildRequest(),
+    );
+
+    for (const item of submitGroupMock.mock.calls[0][4]) {
+      expect(item.transaction.reviewers).toBeUndefined();
+      expect(item.transaction.observerUsers).toBeUndefined();
+    }
   });
 });

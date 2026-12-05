@@ -14,10 +14,21 @@ import {
 } from '@hiero-ledger/sdk';
 
 const mocks = vi.hoisted(() => ({
+  flags: { reviewer: false },
   sign: vi.fn(),
   freeze: vi.fn(),
   submitGroup: vi.fn(),
 }));
+
+vi.mock('@shared/constants', async importOriginal => {
+  const actual = await importOriginal<typeof import('@shared/constants')>();
+  return {
+    ...actual,
+    get FEATURE_REVIEWER_ENABLED() {
+      return mocks.flags.reviewer;
+    },
+  };
+});
 
 vi.mock('@renderer/composables/usePersonalPassword', () => ({
   default: vi.fn(() => ({
@@ -51,7 +62,6 @@ vi.mock('@renderer/services/transactionGroupsService', () => ({
 }));
 
 vi.mock('@renderer/services/organization', () => ({
-  addApprovers: vi.fn(),
   addObservers: vi.fn(),
   submitTransactionGroup: mocks.submitGroup,
   getTransactionGroupById: vi.fn().mockResolvedValue({ groupItems: [] }),
@@ -113,7 +123,6 @@ function buildItem(seq: number) {
     description: '',
     keyList: [],
     observers: [],
-    approvers: [],
     payerAccountId: '0.0.1000',
     validStart,
   };
@@ -129,11 +138,12 @@ describe('TransactionGroupProcessor.vue', () => {
     mocks.submitGroup.mockReset().mockResolvedValue({ id: 8, transactionBytes: 'b' });
     mocks.sign.mockReset().mockImplementation((bytes: Uint8Array) => new Uint8Array([bytes[0]]));
     mocks.freeze.mockReset().mockImplementation(freezeBytes);
+    mocks.flags.reviewer = false;
   });
 
-  async function confirm() {
+  async function confirm(items: object[] = [buildItem(0), buildItem(1)]) {
     const store = useTransactionGroupStore();
-    store.$patch({ groupItems: [buildItem(0), buildItem(1)] } as never);
+    store.$patch({ groupItems: items } as never);
 
     const onSubmitted = vi.fn();
     const wrapper = mount(TransactionGroupProcessor, {
@@ -173,5 +183,44 @@ describe('TransactionGroupProcessor.vue', () => {
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.submitGroup).not.toHaveBeenCalled();
     expect(onSubmitted).not.toHaveBeenCalled();
+  });
+
+  describe('reviewer feature on', () => {
+    const adHoc = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
+
+    beforeEach(() => {
+      mocks.flags.reviewer = true;
+    });
+
+    test('sends each item its own ad-hoc reviewers and observers in the create request', async () => {
+      await confirm([
+        { ...buildItem(0), observers: [5], adHocReviewers: adHoc },
+        { ...buildItem(1), observers: [], adHocReviewers: null },
+      ]);
+
+      const [first, second] = mocks.submitGroup.mock.calls[0][4];
+      expect(first.transaction).toEqual(
+        expect.objectContaining({ reviewers: adHoc, observerUsers: [{ userId: 5 }] }),
+      );
+      expect(second.transaction.reviewers).toBeUndefined();
+      expect(second.transaction.observerUsers).toEqual([]);
+    });
+
+    test('sends no reviewers for items added without any, such as CSV imports', async () => {
+      await confirm([buildItem(0)]);
+
+      const [item] = mocks.submitGroup.mock.calls[0][4];
+      expect(item.transaction.reviewers).toBeUndefined();
+    });
+  });
+
+  test('sends no reviewer fields when the feature is off', async () => {
+    await confirm([
+      { ...buildItem(0), observers: [5], adHocReviewers: { members: [], threshold: 1 } },
+    ]);
+
+    const [item] = mocks.submitGroup.mock.calls[0][4];
+    expect(item.transaction.reviewers).toBeUndefined();
+    expect(item.transaction.observerUsers).toBeUndefined();
   });
 });
