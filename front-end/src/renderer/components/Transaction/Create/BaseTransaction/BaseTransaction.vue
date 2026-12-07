@@ -1,5 +1,5 @@
 <script lang="ts" generic="T extends Transaction, D extends Record<string, unknown>" setup>
-import type { TransactionApproverDto } from '@shared/interfaces/organization/approvers';
+import type { IAdHocReviewers, IReviewerPreviewMember } from '@shared/interfaces';
 import {
   getTransactionCommonData,
   hasStartTimestampChanged,
@@ -30,8 +30,16 @@ import useNetworkStore from '@renderer/stores/storeNetwork';
 import { ToastManager } from '@renderer/utils/ToastManager';
 import useAccountId from '@renderer/composables/useAccountId';
 import useLoader from '@renderer/composables/useLoader';
+import useReviewerPreview from '@renderer/composables/useReviewerPreview';
 
-import { assertUserLoggedIn, getErrorMessage, isAccountId } from '@renderer/utils';
+import {
+  assertUserLoggedIn,
+  getErrorMessage,
+  isAccountId,
+  isLoggedInOrganization,
+  uint8ToHex,
+} from '@renderer/utils';
+import { FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 import { getPropagationButtonLabel } from '@renderer/utils/transactions';
 
 import AppInput from '@renderer/components/ui/AppInput.vue';
@@ -44,14 +52,15 @@ import BaseDraftLoad, {
   type TransactionCtor,
 } from '@renderer/components/Transaction/Create/BaseTransaction/BaseDraftLoad.vue';
 import BaseGroupHandler from '@renderer/components/Transaction/Create/BaseTransaction/BaseGroupHandler.vue';
-import BaseApproversObserverData from '@renderer/components/Transaction/Create/BaseTransaction/BaseApproversObserverData.vue';
+import BaseObserverData from '@renderer/components/Transaction/Create/BaseTransaction/BaseObserverData.vue';
+import BaseReviewerPreview from '@renderer/components/Transaction/Create/BaseTransaction/BaseReviewerPreview.vue';
 import { getTransactionType } from '@renderer/utils/sdk/transactions';
 import { AppCache } from '@renderer/caches/AppCache.ts';
 import useNextTransactionV2, {
   type TransactionNodeId,
 } from '@renderer/stores/storeNextTransactionV2.ts';
 import { useRoute, useRouter } from 'vue-router';
-import { addDraft, updateDraft } from '@renderer/services/transactionDraftsService';
+import { addDraft, serializeDraftReviewerData, updateDraft } from '@renderer/services/transactionDraftsService';
 
 /* Types */
 export type CreateTransactionFunc<T> = (commonData: TransactionCommonData) => T;
@@ -123,7 +132,10 @@ const data = reactive<TransactionCommonData>({
 });
 
 const observers = ref<number[]>([]);
-const approvers = ref<TransactionApproverDto[]>([]);
+
+// Ad-hoc reviewers added on top of the auto-matched groups. A null threshold means "everyone".
+const adHocMembers = ref<IReviewerPreviewMember[]>([]);
+const adHocThreshold = ref<number | null>(null);
 
 const isProcessed = ref(false);
 const groupActionTaken = ref(false);
@@ -136,6 +148,8 @@ const transactionKey = ref<KeyList>(new KeyList([]));
 // Id of the bytes most recently handed to the processor. A duplicate-id retry
 // rebuilds the bytes with a new validStart, which `transaction` never sees.
 let submittedSdkTransactionId: string | undefined;
+
+const REVIEWER_PREVIEW_IGNORED_FIELDS = ['transactionMemo', 'maxTransactionFee'];
 
 /* Computed */
 const transaction = computed(() => createTransaction({ ...data } as TransactionCommonData));
@@ -167,6 +181,32 @@ const hasTransactionChanged = computed(() => {
   return result;
 });
 
+// The transaction as it would be submitted, or null when it can't be built yet or the reviewer
+// preview doesn't apply (feature off, or a custom request that is processed as a group).
+const reviewerPreviewBytesHex = computed(() => {
+  if (!FEATURE_REVIEWER_ENABLED || customRequest) return null;
+  try {
+    return uint8ToHex(transaction.value.toBytes());
+  } catch {
+    return null;
+  }
+});
+
+// Drives when the preview is re-asked. The transaction bytes change every second (the valid start
+// follows the clock) and on memo/fee edits, none of which affect which reviewers match, so it only
+// advances when some other field of the form data changed.
+const reviewerPreviewMatchKey = ref<string | null>(null);
+
+const adHocReviewers = computed(() =>
+  adHocMembers.value.length > 0
+    ? {
+        members: adHocMembers.value,
+        // Always sent explicitly; "everyone" is the default the creator sees.
+        threshold: adHocThreshold.value ?? adHocMembers.value.length,
+      }
+    : null,
+);
+
 const hasDescriptionChanged = computed(() => {
   return description.value !== toRaw(initialDescription.value);
 });
@@ -175,9 +215,19 @@ const hasSubmitManuallyChanged = computed(
   () => submitManually.value !== initialSubmitManually.value,
 );
 
+const reviewerDataKey = computed(() =>
+  JSON.stringify({ observers: observers.value, adHocReviewers: adHocReviewers.value }),
+);
+const initialReviewerData = ref(reviewerDataKey.value);
+
+const hasReviewerDataChanged = computed(() => reviewerDataKey.value !== initialReviewerData.value);
+
 const hasDataChanged = computed(
   () =>
-    hasTransactionChanged.value || hasDescriptionChanged.value || hasSubmitManuallyChanged.value,
+    hasTransactionChanged.value ||
+    hasDescriptionChanged.value ||
+    hasSubmitManuallyChanged.value ||
+    hasReviewerDataChanged.value,
 );
 
 const isNodeCreationPrivRequired = computed(() => {
@@ -196,17 +246,26 @@ const payerInfo = computed(() => {
   };
 });
 
+const reviewerPreview = useReviewerPreview({
+  bytesHex: reviewerPreviewBytesHex,
+  matchKey: reviewerPreviewMatchKey,
+  enabled: FEATURE_REVIEWER_ENABLED,
+});
+
 /* Handlers */
 const handleDraftLoaded = async (
   transaction: T,
   loadedDescription: string,
   loadedSubmitManually = false,
+  loadedObservers: number[] = [],
+  loadedAdHocReviewers: IAdHocReviewers | null = null,
 ): Promise<void> => {
   initialTransaction.value = transaction;
   description.value = loadedDescription;
   initialDescription.value = loadedDescription;
   submitManually.value = loadedSubmitManually;
   initialSubmitManually.value = loadedSubmitManually;
+  applyReviewerData(loadedObservers, loadedAdHocReviewers);
 
   const txData = getTransactionCommonData(transaction);
   payerData.accountId.value = txData.payerId;
@@ -273,7 +332,12 @@ const handleCreate = async () => {
   }
 
   await withLoader(
-    () => transactionProcessor.value?.process(processable, observers.value, approvers.value),
+    () =>
+      transactionProcessor.value?.process(
+        processable,
+        observers.value,
+        FEATURE_REVIEWER_ENABLED ? adHocReviewers.value : undefined,
+      ),
     'Failed to process transaction',
     60 * 1000,
     false,
@@ -325,7 +389,7 @@ const handleGroupAction = (action: 'add' | 'edit', path?: string) => {
     payerData.accountId.value,
     data.validStart,
     observers.value,
-    approvers.value,
+    FEATURE_REVIEWER_ENABLED ? adHocReviewers.value : null,
     submitManually.value,
     path,
   );
@@ -338,6 +402,23 @@ function handleFetchedDescription(fetchedDescription: string) {
 
 function handleFetchedPayerAccountId(fetchedPayerAccountId: string) {
   payerData.accountId.value = fetchedPayerAccountId;
+}
+
+// Sets the observers and ad-hoc reviewers from a saved draft or group item, and takes them as the
+// baseline for the unsaved-changes check.
+function applyReviewerData(fetchedObservers: number[], fetched: IAdHocReviewers | null) {
+  observers.value = [...fetchedObservers];
+  adHocMembers.value = fetched?.members ?? [];
+  adHocThreshold.value = fetched?.threshold ?? null;
+  initialReviewerData.value = reviewerDataKey.value;
+}
+
+function handleFetchedAdHocReviewers(fetched: IAdHocReviewers | null) {
+  applyReviewerData(observers.value, fetched);
+}
+
+function handleFetchedObservers(fetched: number[]) {
+  applyReviewerData(fetched, adHocReviewers.value);
 }
 
 function handleFetchedIsManual(fetchedIsManual: boolean) {
@@ -365,6 +446,10 @@ const saveDraft = async (): Promise<void> => {
       transactionBytes: transactionBytes.toString(),
       description: description.value,
       submitManually: submitManually.value,
+      ...serializeDraftReviewerData({
+        observers: observers.value,
+        adHocReviewers: adHocReviewers.value,
+      }),
     });
     isDraftSaved.value = true;
     toastManager.success('Draft updated');
@@ -377,6 +462,7 @@ const saveDraft = async (): Promise<void> => {
       description.value,
       undefined,
       submitManually.value,
+      { observers: observers.value, adHocReviewers: adHocReviewers.value },
     );
     isDraftSaved.value = true;
     toastManager.success('Draft saved');
@@ -432,6 +518,32 @@ onMounted(async () => {
 
 /* Watches */
 watch([() => payerData.key.value], updateTransactionKey, { immediate: true });
+
+let lastPreviewData: Record<string, unknown> | null = null;
+watch(
+  reviewerPreviewBytesHex,
+  bytesHex => {
+    if (bytesHex === null) {
+      lastPreviewData = null;
+      reviewerPreviewMatchKey.value = null;
+      return;
+    }
+    // transactionsDataMatch clears the ignored fields in place, hence the fresh getAllData copies.
+    if (
+      lastPreviewData &&
+      transactionsDataMatch(
+        lastPreviewData,
+        getAllData(transaction.value),
+        REVIEWER_PREVIEW_IGNORED_FIELDS,
+      )
+    ) {
+      return;
+    }
+    lastPreviewData = getAllData(transaction.value);
+    reviewerPreviewMatchKey.value = bytesHex;
+  },
+  { immediate: true },
+);
 
 /* Exposes */
 defineExpose({
@@ -500,14 +612,27 @@ defineExpose({
 
         <slot name="default" />
 
-        <BaseApproversObserverData v-model:observers="observers" v-model:approvers="approvers" />
+        <BaseObserverData v-model:observers="observers" />
+
+        <div
+          v-if="FEATURE_REVIEWER_ENABLED && isLoggedInOrganization(user.selectedOrganization)"
+          class="row mt-6"
+        >
+          <BaseReviewerPreview
+            v-model:ad-hoc-members="adHocMembers"
+            v-model:ad-hoc-threshold="adHocThreshold"
+            :groups="reviewerPreview.groups.value"
+            :pending="reviewerPreview.pending.value"
+            :failed="reviewerPreview.failed.value"
+            :preview-unavailable="Boolean(customRequest)"
+          />
+        </div>
       </div>
     </form>
 
     <TransactionProcessor
       ref="transactionProcessor"
       :observers="observers"
-      :approvers="approvers"
       :has-data-changed="hasDataChanged"
       :on-executed="handleExecuted"
       :on-submitted="handleSubmit"
@@ -524,6 +649,8 @@ defineExpose({
       @fetched-description="handleFetchedDescription"
       @fetched-payer-account-id="handleFetchedPayerAccountId"
       @fetched-is-manual="handleFetchedIsManual"
+      @fetched-ad-hoc-reviewers="handleFetchedAdHocReviewers"
+      @fetched-observers="handleFetchedObservers"
     />
 
     <BaseTransactionModal
@@ -533,6 +660,8 @@ defineExpose({
       :get-transaction="() => createTransaction({ ...data } as TransactionCommonData)"
       :description="description || ''"
       :submit-manually="submitManually"
+      :observers="observers"
+      :ad-hoc-reviewers="adHocReviewers"
       :has-data-changed="hasDataChanged"
     />
   </div>

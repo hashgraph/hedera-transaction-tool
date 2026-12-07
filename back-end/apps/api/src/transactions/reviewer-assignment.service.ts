@@ -12,18 +12,7 @@ import {
 import { normalizeMirrorNetwork } from '@app/common';
 
 import { CreateTransactionReviewersDto } from './dto/create-transaction-reviewers.dto';
-import { CanonicalReviewerGroup, computeReviewerDigest, toCanonicalGroups } from './reviewer-digest';
 import { ruleMatches } from './reviewer-rule-matching';
-
-/** Thrown by assign() when the caller's expected digest no longer matches what would be assigned. */
-export class ReviewerDigestMismatchError extends Error {
-  constructor(
-    readonly groups: CanonicalReviewerGroup[],
-    readonly digest: string,
-  ) {
-    super('Matched reviewer groups changed since the preview');
-  }
-}
 
 @Injectable()
 export class ReviewerAssignmentService {
@@ -83,24 +72,15 @@ export class ReviewerAssignmentService {
   // Matches rules against already-persisted transaction entities and snapshots reviewer groups.
   // Returns true if any reviewer lists were created (caller should set status to READY_FOR_REVIEW).
   // All DB operations use the provided EntityManager so they join the caller's transaction.
-  // If expectedDigest is given, the groups matched here (the same ones that get snapshotted)
-  // must produce it; otherwise nothing is written and ReviewerDigestMismatchError is thrown.
   async assign(
     transactionId: number,
     transactionType: TransactionType,
     network: string,
     em: EntityManager,
-    expectedDigest?: string,
   ): Promise<boolean> {
     const entities = await em.find(TransactionEntity, { where: { transactionId } });
 
     const groups = await this.match(entities, transactionType, network, em);
-
-    if (expectedDigest !== undefined) {
-      const canonical = toCanonicalGroups(groups);
-      const digest = computeReviewerDigest(canonical);
-      if (digest !== expectedDigest) throw new ReviewerDigestMismatchError(canonical, digest);
-    }
 
     for (const group of groups) {
       await this.snapshotGroup(transactionId, group, em);
@@ -111,24 +91,36 @@ export class ReviewerAssignmentService {
   // Adds the creator's ad-hoc reviewers as one extra, independently required reviewer list.
   // Unnamed lists are ad-hoc; auto-matched ones carry their group's name. Callers must have
   // validated the members (see TransactionsService); threshold defaults to "everyone".
+  // Call after assign(): users already in an auto-matched list are dropped, since they are
+  // already required reviewers. The threshold is capped to the remaining members, and no list
+  // is created if none remain. Returns whether a list was created.
   async assignAdHoc(
     transactionId: number,
     reviewers: CreateTransactionReviewersDto,
     em: EntityManager,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const existing = await em.find(TransactionReviewerListMember, {
+      where: { list: { transactionId } },
+      select: { userId: true },
+    });
+    const alreadyReviewing = new Set(existing.map(m => m.userId));
+
+    const members = reviewers.members.filter(m => !alreadyReviewing.has(m.userId));
+    if (members.length === 0) return false;
+
     const list = await em.save(
       TransactionReviewerList,
       em.create(TransactionReviewerList, {
         transactionId,
         name: null,
         description: null,
-        threshold: reviewers.threshold ?? reviewers.members.length,
+        threshold: Math.min(reviewers.threshold ?? members.length, members.length),
       }),
     );
 
     await em.save(
       TransactionReviewerListMember,
-      reviewers.members.map(m =>
+      members.map(m =>
         em.create(TransactionReviewerListMember, {
           listId: list.id,
           userId: m.userId,
@@ -136,6 +128,8 @@ export class ReviewerAssignmentService {
         }),
       ),
     );
+
+    return true;
   }
 
   private async snapshotGroup(

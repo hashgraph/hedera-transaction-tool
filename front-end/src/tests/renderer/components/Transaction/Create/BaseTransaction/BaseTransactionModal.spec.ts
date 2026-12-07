@@ -42,7 +42,8 @@ vi.mock('@renderer/utils/ToastManager', () => ({
 vi.mock('@renderer/utils/logger', () => ({
   createLogger: () => ({ error: mocks.loggerError }),
 }));
-vi.mock('@renderer/services/transactionDraftsService', () => ({
+vi.mock('@renderer/services/transactionDraftsService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@renderer/services/transactionDraftsService')>()),
   addDraft: mocks.addDraft,
   updateDraft: mocks.updateDraft,
   getDraft: mocks.getDraft,
@@ -109,9 +110,39 @@ describe('BaseTransactionModal.vue', () => {
 
     await leaveAndSave(wrapper);
 
-    expect(mocks.addDraft).toHaveBeenCalledWith('user-1', bytes, 'desc', undefined, true);
+    expect(mocks.addDraft).toHaveBeenCalledWith('user-1', bytes, 'desc', undefined, true, {
+      observers: undefined,
+      adHocReviewers: undefined,
+    });
     expect(mocks.success).toHaveBeenCalledWith('Draft saved');
     expect(mocks.push).toHaveBeenCalledWith('/next');
+  });
+
+  test('saves observers and ad-hoc reviewers with a new draft', async () => {
+    const adHoc = { members: [{ userId: 4 }], threshold: 1 };
+    const wrapper = mountModal({ observers: [2, 3], adHocReviewers: adHoc });
+
+    await leaveAndSave(wrapper);
+
+    expect(mocks.addDraft).toHaveBeenCalledWith('user-1', bytes, 'desc', undefined, false, {
+      observers: [2, 3],
+      adHocReviewers: adHoc,
+    });
+  });
+
+  test('saves observers and ad-hoc reviewers when updating a draft', async () => {
+    const adHoc = { members: [{ userId: 4 }], threshold: 1 };
+    mocks.routeQuery = { draftId: 'draft-1' };
+    mocks.getDraft.mockResolvedValue({ id: 'draft-1', transactionBytes: '0x00' });
+    mocks.getTransactionFromBytes.mockReturnValue({ toBytes: () => new Uint8Array([9]) });
+    const wrapper = mountModal({ observers: [2], adHocReviewers: adHoc });
+
+    await leaveAndSave(wrapper);
+
+    expect(mocks.updateDraft).toHaveBeenCalledWith(
+      'draft-1',
+      expect.objectContaining({ observers: '[2]', adHocReviewers: JSON.stringify(adHoc) }),
+    );
   });
 
   test('defaults submit-manually to false for a new draft', async () => {
@@ -119,7 +150,10 @@ describe('BaseTransactionModal.vue', () => {
 
     await leaveAndSave(wrapper);
 
-    expect(mocks.addDraft).toHaveBeenCalledWith('user-1', bytes, 'desc', undefined, false);
+    expect(mocks.addDraft).toHaveBeenCalledWith('user-1', bytes, 'desc', undefined, false, {
+      observers: undefined,
+      adHocReviewers: undefined,
+    });
   });
 
   test('updates an existing draft with the submit-manually state when the bytes differ', async () => {
@@ -134,6 +168,8 @@ describe('BaseTransactionModal.vue', () => {
       transactionBytes: bytes.toString(),
       description: 'desc',
       submitManually: true,
+      observers: '[]',
+      adHocReviewers: null,
     });
     expect(mocks.success).toHaveBeenCalledWith('Draft updated');
     expect(mocks.push).toHaveBeenCalledWith('/next');

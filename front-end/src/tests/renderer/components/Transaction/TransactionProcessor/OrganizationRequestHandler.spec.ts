@@ -20,7 +20,6 @@ vi.mock('@renderer/services/keyPairService', () => ({
 vi.mock('@renderer/services/organization', () => ({
   submitTransaction: vi.fn(),
   addObservers: vi.fn().mockResolvedValue(undefined),
-  addApprovers: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@renderer/services/transactionService', () => ({
@@ -99,7 +98,7 @@ function buildRequest(bytesFactory?: (n: number) => Uint8Array) {
 
 function mountHandler() {
   return mount(OrganizationRequestHandler, {
-    props: { observers: [], approvers: [] },
+    props: { observers: [] },
   });
 }
 

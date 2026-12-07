@@ -1,4 +1,4 @@
-// Pure rule matching: no NestJS or TypeORM imports (see reviewer-digest.ts).
+// Pure rule matching: no NestJS or TypeORM imports (see reviewer-canonical-groups.ts).
 
 export interface RuleLike {
   hederaId: string;

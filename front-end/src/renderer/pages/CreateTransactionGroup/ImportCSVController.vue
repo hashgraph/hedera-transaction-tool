@@ -178,7 +178,6 @@ async function handleImportCsv(): Promise<ActionReport | null> {
             seq: transactionGroup.groupItems.length.toString(),
             keyList: keys,
             observers: [],
-            approvers: [],
             payerAccountId: feePayer ? feePayer : senderAccount,
             validStart: new Date(validStart.getTime()),
             description: '',
