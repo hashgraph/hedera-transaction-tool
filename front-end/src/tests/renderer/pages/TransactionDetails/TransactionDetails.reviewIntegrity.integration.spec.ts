@@ -180,12 +180,13 @@ describe('details page review integrity (real hashing and signatures)', () => {
     expect(header(wrapper).props('reviewBlocked')).toBe(true);
   });
 
-  test('does not call a transaction inconsistent just because it has no unsigned bytes to compare', async () => {
+  test('blocks review, without calling it inconsistent, when there are no unsigned bytes to compare', async () => {
     const transaction = await makeTransaction([]);
     (transaction as { unsignedTransactionBytes?: string }).unsignedTransactionBytes = undefined;
     const wrapper = await mountPage(transaction);
     expect(wrapper.find('[data-testid="alert-review-hash-mismatch"]').exists()).toBe(false);
-    expect(header(wrapper).props('reviewBlocked')).toBe(false);
+    expect(wrapper.find('[data-testid="alert-review-hash-unchecked"]').exists()).toBe(true);
+    expect(header(wrapper).props('reviewBlocked')).toBe(true);
   });
 
   test('shows a genuine rejection in the banner with the reviewer and their reason', async () => {

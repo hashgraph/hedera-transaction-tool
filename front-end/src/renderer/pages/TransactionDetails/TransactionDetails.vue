@@ -243,8 +243,13 @@ watch(orgTransaction, async transaction => {
 
 const reviewHashMismatch = computed(() => reviewHashStatus.value === 'mismatch');
 
+// Only a hash that was actually verified against the bytes lets a review start
+const reviewHashUnchecked = computed(
+  () => reviewerLists.value.length > 0 && reviewHashStatus.value === 'unchecked',
+);
+
 const reviewBlocked = computed(
-  () => reviewHashStatus.value === 'mismatch' || reviewHashStatus.value === 'checking',
+  () => reviewerLists.value.length > 0 && reviewHashStatus.value !== 'consistent',
 );
 
 const reviewersSection = ref<InstanceType<typeof ReviewerSection> | null>(null);
@@ -557,6 +562,23 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
                 <p class="text-small mb-0">
                   The stored transaction hash does not match the transaction bytes, so reviews are
                   disabled. Contact your administrator.
+                </p>
+              </div>
+
+              <!-- Review data could not be checked -->
+              <div
+                v-if="reviewHashUnchecked"
+                class="alert alert-warning mt-4 mb-0"
+                role="alert"
+                data-testid="alert-review-hash-unchecked"
+              >
+                <p class="text-small text-bold mb-1">
+                  <i class="bi bi-exclamation-triangle-fill me-1"></i>The review data for this
+                  transaction could not be verified
+                </p>
+                <p class="text-small mb-0">
+                  The transaction bytes needed to check the stored hash are not available, so
+                  reviews are disabled.
                 </p>
               </div>
 

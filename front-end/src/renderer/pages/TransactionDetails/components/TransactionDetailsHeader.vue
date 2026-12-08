@@ -102,8 +102,8 @@ const props = defineProps<{
   localTransaction: Transaction | null;
   sdkTransaction: SDKTransaction | null;
   onAction: () => Promise<void>;
-  // The review data is inconsistent, or not yet checked (the page explains the former), so
-  // Accept and Reject are disabled
+  // The review data is inconsistent, unverifiable, or not yet checked (the page explains the
+  // first two), so Accept and Reject are disabled
   reviewBlocked?: boolean;
 }>();
 
