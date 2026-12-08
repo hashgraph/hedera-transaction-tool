@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { TransactionStatus, type ITransactionFull } from '@shared/interfaces';
 
 import ReviewerSection from '@renderer/pages/TransactionDetails/components/ReviewerSection.vue';
+import type { ReviewHashStatus } from '@renderer/services/reviewerReviewService';
 
 const userStore = vi.hoisted(() => ({
   selectedOrganization: { userId: 7, serverUrl: 'http://org' },
@@ -47,9 +48,11 @@ const makeTransaction = (status: TransactionStatus, members = [member(7, 1, null
     reviewerLists: [{ id: 10, name: 'Treasury', description: null, threshold: 2, members }],
   }) as unknown as ITransactionFull;
 
-// Pass a hash state explicitly (including undefined) to override the default computed hash
-const mountSection = async (transaction: ITransactionFull) => {
-  const wrapper = mount(ReviewerSection, { props: { transaction } });
+const mountSection = async (
+  transaction: ITransactionFull,
+  hashStatus: ReviewHashStatus = 'consistent',
+) => {
+  const wrapper = mount(ReviewerSection, { props: { transaction, hashStatus } });
   await flushPromises();
   return wrapper;
 };
@@ -113,6 +116,33 @@ describe('ReviewerSection.vue', () => {
     expect(wrapper.text()).not.toContain('too risky');
     expect(wrapper.find('[data-testid="span-rejected-reviewer"]').exists()).toBe(true);
     expect(wrapper.find('.text-danger:not(.bi)').exists()).toBe(true);
+  });
+
+  test.each(['unchecked', 'mismatch'] as const)(
+    'treats signed records as unverifiable, and counts none, when the hash status is %s',
+    async hashStatus => {
+      const wrapper = await mountSection(
+        makeTransaction(TransactionStatus.READY_FOR_REVIEW, [
+          member(1, 2, true),
+          member(2, 3, false, 'no'),
+        ]),
+        hashStatus,
+      );
+      expect(verifySignatureMock).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain('Treasury (0 of 2)');
+      expect(wrapper.findAll('.text-warning')).toHaveLength(2);
+      expect(wrapper.find('[data-testid="span-checkmark-reviewer"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="span-rejected-reviewer"]').exists()).toBe(false);
+    },
+  );
+
+  test('shows no verdicts while the hash check is still running', async () => {
+    const wrapper = await mountSection(
+      makeTransaction(TransactionStatus.READY_FOR_REVIEW, [member(1, 2, true)]),
+      'checking',
+    );
+    expect(wrapper.text()).not.toContain('Unverifiable');
+    expect(wrapper.find('[data-testid="span-checkmark-reviewer"]').exists()).toBe(false);
   });
 
   test('renders nothing for a transaction from a server that sends no reviewer lists', async () => {

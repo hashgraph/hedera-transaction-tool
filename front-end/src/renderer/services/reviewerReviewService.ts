@@ -16,14 +16,16 @@ import type { IReviewSignature } from '@renderer/services/organization';
 // mismatch: they differ, so the review data for this transaction can't be trusted.
 // unchecked: nothing to compare (no reviewers, or the bytes are missing or not frozen, as when
 // the server froze the transaction itself).
-export type ReviewHashStatus = 'consistent' | 'mismatch' | 'unchecked';
+// 'checking' is only held by the page while a check is still running; the check itself never
+// returns it
+export type ReviewHashStatus = 'checking' | 'consistent' | 'mismatch' | 'unchecked';
 
 // Cross-checks the two fields the server sends: the stored hash reviewers sign, and the unsigned
 // bytes it was computed from. Both come from the same server, so this catches inconsistency (a bug
 // or a partial edit), not a server that changes both.
 export const checkReviewHashConsistency = async (
   transaction: ITransactionFull,
-): Promise<ReviewHashStatus> => {
+): Promise<Exclude<ReviewHashStatus, 'checking'>> => {
   if ((transaction.reviewerLists ?? []).length === 0) return 'unchecked';
   if (!transaction.unsignedTransactionBytes) return 'unchecked';
 

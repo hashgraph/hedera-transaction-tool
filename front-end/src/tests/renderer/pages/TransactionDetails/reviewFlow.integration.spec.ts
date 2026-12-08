@@ -353,7 +353,7 @@ describe('what the reviewer section shows for real signed records', () => {
       transactionHash: hash,
       reviewerLists: [{ id: 1, name: 'Treasury', description: null, threshold: 2, members }],
     } as unknown as ITransactionFull;
-    const wrapper = mount(ReviewerSection, { props: { transaction } });
+    const wrapper = mount(ReviewerSection, { props: { transaction, hashStatus: 'consistent' } });
     await flushPromises();
     return wrapper;
   };

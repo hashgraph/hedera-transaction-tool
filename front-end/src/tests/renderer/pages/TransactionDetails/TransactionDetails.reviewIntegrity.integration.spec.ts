@@ -202,6 +202,17 @@ describe('details page review integrity (real hashing and signatures)', () => {
     expect(alert.find('li').text()).toBe('User 2: amount is wrong');
   });
 
+  test('does not raise the rejection banner when the hash could not be checked against the bytes', async () => {
+    const transaction = await makeTransaction([]);
+    const hash = transaction.transactionHash;
+    transaction.reviewerLists![0].members = [signedMember(hash, false, 'amount is wrong')] as never;
+    (transaction as { unsignedTransactionBytes?: string }).unsignedTransactionBytes = undefined;
+
+    const wrapper = await mountPage(transaction);
+
+    expect(wrapper.find('[data-testid="alert-review-rejection"]').exists()).toBe(false);
+  });
+
   test('does not let a forged rejection raise the banner (note changed after it was signed)', async () => {
     const transaction = await makeTransaction([]);
     const hash = transaction.transactionHash;

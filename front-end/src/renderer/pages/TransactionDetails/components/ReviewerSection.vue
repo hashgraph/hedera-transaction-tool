@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ITransactionFull } from '@shared/interfaces';
+import type { ReviewHashStatus } from '@renderer/services/reviewerReviewService';
 
 import { computed } from 'vue';
 
@@ -10,6 +11,9 @@ import { verifyReviewSignature } from '@renderer/utils/reviewerReviewVerificatio
 /* Props */
 const props = defineProps<{
   transaction: ITransactionFull;
+  // Whether the stored hash was checked against the transaction bytes. Records are only trusted
+  // against a hash that was; otherwise they are unverifiable. 'checking' shows no verdicts yet.
+  hashStatus: ReviewHashStatus;
 }>();
 
 /* Composables */
@@ -31,11 +35,15 @@ const statuses = computed(
           member =>
             [
               member,
-              verifyReviewSignature(
-                props.transaction.id,
-                props.transaction.transactionHash,
-                member,
-              ),
+              props.hashStatus === 'consistent'
+                ? verifyReviewSignature(
+                    props.transaction.id,
+                    props.transaction.transactionHash,
+                    member,
+                  )
+                : props.hashStatus === 'checking' || member.signature === null
+                  ? null
+                  : ('unverifiable' as const),
             ] as const,
         ),
       ),

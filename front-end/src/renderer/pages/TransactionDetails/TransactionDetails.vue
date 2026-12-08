@@ -218,7 +218,8 @@ const isPendingReview = computed(
 // shown as suspicious in the reviewer section but must not drive this warning.
 const rejectedMembers = computed(() => {
   const transaction = orgTransaction.value;
-  if (!transaction) return [];
+  // A rejection is only genuine if the hash it signed was checked against the bytes
+  if (!transaction || reviewHashStatus.value !== 'consistent') return [];
   return reviewerLists.value.flatMap(list =>
     list.members.filter(
       member =>
@@ -232,7 +233,7 @@ const rejectedMembers = computed(() => {
 // is held in a ref; a run whose transaction has since been replaced must not overwrite the result.
 // 'checking' until the first run finishes, so review can't be started on unverified data. Later
 // runs keep the previous result until they finish, so a refetch doesn't flicker the buttons.
-const reviewHashStatus = ref<ReviewHashStatus | 'checking'>('checking');
+const reviewHashStatus = ref<ReviewHashStatus>('checking');
 watch(orgTransaction, async transaction => {
   const result =
     transaction && reviewerLists.value.length > 0
@@ -813,7 +814,11 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
               <!-- REVIEWERS -->
               <template v-if="reviewerLists.length > 0 && orgTransaction">
                 <hr class="separator my-5" />
-                <ReviewerSection ref="reviewersSection" :transaction="orgTransaction" />
+                <ReviewerSection
+                  ref="reviewersSection"
+                  :transaction="orgTransaction"
+                  :hash-status="reviewHashStatus"
+                />
               </template>
 
               <hr
