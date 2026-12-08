@@ -10,7 +10,9 @@
 
 import { PublicKey } from '@hiero-ledger/sdk';
 
-import type { ITransactionReviewerListMember } from '../interfaces';
+import type { ITransactionReviewerListMember } from '@shared/interfaces';
+
+import { hexToUint8Array } from '@renderer/utils';
 
 export const buildReviewAttestationMessage = (
   transactionId: number,
@@ -47,7 +49,7 @@ export const verifyReviewSignature = (
   );
   try {
     const key = PublicKey.fromString(publicKey);
-    const signature = Buffer.from(member.signature, 'hex');
+    const signature = hexToUint8Array(member.signature);
     return key.verify(message, signature) ? 'verified' : 'invalid';
   } catch {
     return 'invalid';

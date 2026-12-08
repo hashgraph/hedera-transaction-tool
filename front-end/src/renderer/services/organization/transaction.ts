@@ -258,3 +258,25 @@ export const sendApproverChoice = async (
 
     return data;
   }, 'Failed to send approve choice');
+
+export interface IReviewSignature {
+  userKeyId: number;
+  signature: string;
+}
+
+/* Submits the current user's accept/reject of a transaction under review. The signatures are over
+ * the review attestation message, never over the transaction bytes (see reviewerReviewService). */
+export const submitTransactionReview = async (
+  serverUrl: string,
+  transactionId: number,
+  accepted: boolean,
+  note: string | null,
+  signatures: IReviewSignature[],
+) =>
+  commonRequestHandler(async () => {
+    await axiosWithCredentials.post(`${serverUrl}/${controller}/${transactionId}/review`, {
+      accepted,
+      ...(note !== null && { note }),
+      signatures,
+    });
+  }, 'Failed to submit review');
