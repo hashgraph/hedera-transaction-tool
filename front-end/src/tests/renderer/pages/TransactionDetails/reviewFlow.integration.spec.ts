@@ -49,7 +49,27 @@ import { verifyReviewSignature } from '@renderer/utils/reviewerReviewVerificatio
 import { computeTransactionHash } from '@renderer/utils/sdk';
 import { uint8ToHex } from '@renderer/utils';
 
-const HASH = '0x' + 'ab'.repeat(48);
+const frozenBytes = (nanos: number) => {
+  const client = Client.forTestnet();
+  const bytes = new AccountCreateTransaction()
+    .setKeyWithoutAlias(PrivateKey.generateED25519().publicKey)
+    .setInitialBalance(new Hbar(1))
+    .setTransactionId(
+      TransactionId.withValidStart(
+        AccountId.fromString('0.0.1234'),
+        new Timestamp(1_700_000_000, nanos),
+      ),
+    )
+    .freezeWith(client)
+    .toBytes();
+  client.close();
+  return bytes;
+};
+
+
+// A transaction whose stored hash really is the hash of the bytes it serves, as the review check requires
+const BYTES = frozenBytes(0);
+const HASH = (await computeTransactionHash(BYTES))!;
 
 interface Reviewer {
   userId: number;
@@ -77,6 +97,7 @@ const makeTransaction = (members: ReturnType<typeof pendingMember>[], hash = HAS
     id: 5,
     transactionId: '0.0.1@1.0',
     transactionHash: hash,
+    unsignedTransactionBytes: uint8ToHex(BYTES),
     status: TransactionStatus.READY_FOR_REVIEW,
     reviewerLists: [{ id: 1, name: 'Treasury', description: null, threshold: 1, members }],
   }) as unknown as ITransactionFull;
@@ -253,23 +274,6 @@ describe('review flow with real signatures', () => {
 });
 
 describe('review is refused when the hash does not match the transaction bytes', () => {
-  const frozenBytes = (nanos: number) => {
-    const client = Client.forTestnet();
-    const bytes = new AccountCreateTransaction()
-      .setKeyWithoutAlias(PrivateKey.generateED25519().publicKey)
-      .setInitialBalance(new Hbar(1))
-      .setTransactionId(
-        TransactionId.withValidStart(
-          AccountId.fromString('0.0.1234'),
-          new Timestamp(1_700_000_000, nanos),
-        ),
-      )
-      .freezeWith(client)
-      .toBytes();
-    client.close();
-    return bytes;
-  };
-
   beforeEach(() => {
     submitMock.mockReset().mockResolvedValue(undefined);
     callbackMock.mockReset().mockResolvedValue(undefined);
@@ -302,12 +306,26 @@ describe('review is refused when the hash does not match the transaction bytes',
 
     await expect(
       wrapper.findComponent(ActionControllerStub).props('actionCallback')(null),
-    ).rejects.toThrow('inconsistent');
+    ).rejects.toThrow('could not be verified');
 
     expect(decryptMock).not.toHaveBeenCalled();
     expect(submitMock).not.toHaveBeenCalled();
     // the page still refreshes so the user sees the current state
     expect(callbackMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('signs nothing and submits nothing when there are no unsigned bytes to check the hash against', async () => {
+    const bytes = frozenBytes(0);
+    const transaction = { ...(await withBytes(bytes, bytes)), unsignedTransactionBytes: null };
+    const wrapper = mountController(transaction as unknown as ITransactionFull, true);
+    await review(wrapper);
+
+    await expect(
+      wrapper.findComponent(ActionControllerStub).props('actionCallback')(null),
+    ).rejects.toThrow('could not be verified');
+
+    expect(decryptMock).not.toHaveBeenCalled();
+    expect(submitMock).not.toHaveBeenCalled();
   });
 });
 

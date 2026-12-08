@@ -24,6 +24,7 @@ vi.mock('@renderer/services/organization', () => ({ submitTransactionReview: sub
 vi.mock('@renderer/services/reviewerReviewService', async importOriginal => ({
   ...(await importOriginal<object>()),
   signReviewAttestations: signMock,
+  checkReviewHashConsistency: vi.fn().mockResolvedValue('consistent'),
 }));
 vi.mock('@renderer/utils', async importOriginal => ({
   ...(await importOriginal<object>()),

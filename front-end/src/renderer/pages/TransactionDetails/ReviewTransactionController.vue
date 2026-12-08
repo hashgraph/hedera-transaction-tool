@@ -64,10 +64,12 @@ const handleSubmit = async (personalPassword: string | null): Promise<ActionRepo
     assertUserLoggedIn(user.personal);
     assertIsLoggedInOrganization(user.selectedOrganization);
 
-    // Never attest to a hash that doesn't match the transaction's own bytes, whatever the page
-    // knew when the button was clicked
-    if ((await checkReviewHashConsistency(props.transaction)) === 'mismatch') {
-      throw new Error('The review data for this transaction is inconsistent, so it was not signed');
+    // Never attest to a hash that hasn't been verified against the transaction's own bytes,
+    // whatever the page knew when the button was clicked
+    if ((await checkReviewHashConsistency(props.transaction)) !== 'consistent') {
+      throw new Error(
+        'The review data for this transaction could not be verified, so it was not signed',
+      );
     }
 
     // Sign once per distinct available key; memberships on other keys stay pending
