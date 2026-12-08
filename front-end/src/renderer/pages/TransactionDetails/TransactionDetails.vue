@@ -3,6 +3,7 @@ import type { Transaction } from '@prisma/client';
 import {
   type INotificationReceiver,
   type ITransactionFull,
+  type ITransactionReviewerListMember,
   NotificationType,
   TransactionStatus,
 } from '@shared/interfaces';
@@ -220,13 +221,20 @@ const rejectedMembers = computed(() => {
   const transaction = orgTransaction.value;
   // A rejection is only genuine if the hash it signed was checked against the bytes
   if (!transaction || reviewHashStatus.value !== 'consistent') return [];
-  return reviewerLists.value.flatMap(list =>
-    list.members.filter(
-      member =>
+  // One rejection covers every list the reviewer sits in, so show each user once per distinct
+  // note rather than once per list. That identity also serves as the row key.
+  const rejections = new Map<string, ITransactionReviewerListMember>();
+  for (const list of reviewerLists.value) {
+    for (const member of list.members) {
+      if (
         member.accepted === false &&
-        verifyReviewSignature(transaction.id, transaction.transactionHash, member) === 'verified',
-    ),
-  );
+        verifyReviewSignature(transaction.id, transaction.transactionHash, member) === 'verified'
+      ) {
+        rejections.set(`${member.userId}-${member.note ?? ''}`, member);
+      }
+    }
+  }
+  return [...rejections].map(([key, member]) => ({ key, member }));
 });
 
 // Whether the hash reviewers sign matches the creator's unsigned bytes. Hashing is async, so this
@@ -604,8 +612,8 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
                   </p>
                   <ul class="mb-0 ps-4">
                     <li
-                      v-for="member in rejectedMembers"
-                      :key="member.userId"
+                      v-for="{ key, member } in rejectedMembers"
+                      :key="key"
                       class="text-small"
                       data-testid="li-review-rejection"
                     >

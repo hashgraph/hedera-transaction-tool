@@ -213,6 +213,44 @@ describe('details page review integrity (real hashing and signatures)', () => {
     expect(wrapper.find('[data-testid="alert-review-rejection"]').exists()).toBe(false);
   });
 
+  test('lists a reviewer once, not once per list, when one rejection covers several lists', async () => {
+    const transaction = await makeTransaction([]);
+    const hash = transaction.transactionHash;
+    const [first] = transaction.reviewerLists!;
+    first.members = [signedMember(hash, false, 'amount is wrong')] as never;
+    transaction.reviewerLists = [
+      first,
+      {
+        ...first,
+        id: first.id + 1,
+        members: [signedMember(hash, false, 'amount is wrong')] as never,
+      },
+    ];
+
+    const wrapper = await mountPage(transaction);
+
+    expect(wrapper.findAll('[data-testid="li-review-rejection"]')).toHaveLength(1);
+  });
+
+  test('keeps a second rejection from the same reviewer when its note differs', async () => {
+    const transaction = await makeTransaction([]);
+    const hash = transaction.transactionHash;
+    const [first] = transaction.reviewerLists!;
+    first.members = [signedMember(hash, false, 'amount is wrong')] as never;
+    transaction.reviewerLists = [
+      first,
+      {
+        ...first,
+        id: first.id + 1,
+        members: [signedMember(hash, false, 'wrong account too')] as never,
+      },
+    ];
+
+    const wrapper = await mountPage(transaction);
+
+    expect(wrapper.findAll('[data-testid="li-review-rejection"]')).toHaveLength(2);
+  });
+
   test('does not let a forged rejection raise the banner (note changed after it was signed)', async () => {
     const transaction = await makeTransaction([]);
     const hash = transaction.transactionHash;
