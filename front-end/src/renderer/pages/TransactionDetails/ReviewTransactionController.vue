@@ -49,6 +49,8 @@ const verb = computed(() => (props.accepted ? 'Accept' : 'Reject'));
 /* Handlers */
 const handleNoteConfirm = () => {
   if (trimmedNote.value.length === 0) return;
+  // Settle on the trimmed note now, so what the reviewer confirmed is what gets signed and sent
+  note.value = trimmedNote.value;
   showNoteModal.value = false;
   startAction.value = true;
 };
