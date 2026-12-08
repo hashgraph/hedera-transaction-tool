@@ -15,6 +15,9 @@ import {
   FEATURE_REVIEWER_ENABLED,
   FEATURE_EXTERNAL_BADGE_ENABLED,
   readyToSignTitle,
+  inProgressTitle,
+  readyForExecutionTitle,
+  readyForReviewTitle,
   TRANSACTION_ACTION,
 } from '@shared/constants';
 import { CommonNetwork } from '@shared/enums';
@@ -24,13 +27,20 @@ import useNetwork from '@renderer/stores/storeNetwork';
 import useContactsStore from '@renderer/stores/storeContacts';
 
 import useSetDynamicLayout, { LOGGED_IN_LAYOUT } from '@renderer/composables/useSetDynamicLayout';
+import useMemberName from '@renderer/composables/useMemberName';
 import useWebsocketSubscription from '@renderer/composables/useWebsocketSubscription';
 import { parseTransactionActionPayload } from '@renderer/utils/parseTransactionActionPayload';
-import { isInProgressStatus } from '@renderer/utils/transactionStatusGuards';
+import { isInProgressStatus, isSignableStatus } from '@renderer/utils/transactionStatusGuards';
 import { redirectToPreviousTransactionsTab } from '@renderer/utils/router';
 
 import { getTransactionGroupById } from '@renderer/services/organization';
 import { getTransaction } from '@renderer/services/transactionService';
+import {
+  checkReviewHashConsistency,
+  getPendingMemberships,
+  type ReviewHashStatus,
+} from '@renderer/services/reviewerReviewService';
+import { verifyReviewSignature } from '@renderer/utils/reviewerReviewVerification';
 
 import {
   getTransactionPayerId,
@@ -45,6 +55,7 @@ import {
   getUInt8ArrayFromBytesString,
   hexToUint8Array,
   getCreatorSignatureStatus,
+  getOrganizationUserId,
   isLoggedInOrganization,
   openTransactionInHashscan,
   type CreatorSignatureStatus,
@@ -59,6 +70,7 @@ import txTypeComponentMapping from '@renderer/components/Transaction/Details/txT
 import TransactionDetailsHeader from './components/TransactionDetailsHeader.vue';
 import TransactionDetailsStatusStepper from './components/TransactionDetailsStatusStepper.vue';
 import SignaturesCollectedSection from './components/SignaturesCollectedSection.vue';
+import ReviewerSection from './components/ReviewerSection.vue';
 import { getGroup } from '@renderer/services/transactionGroupsService';
 import { AppCache } from '@renderer/caches/AppCache.ts';
 import DateTimeString from '@renderer/components/ui/DateTimeString.vue';
@@ -66,7 +78,6 @@ import TransactionId from '@renderer/components/ui/TransactionId.vue';
 import ExpiringBadge from '@renderer/pages/TransactionDetails/components/ExpiringBadge.vue';
 import useNotificationsStore from '@renderer/stores/storeNotifications.ts';
 import { ToastManager } from '@renderer/utils/ToastManager.ts';
-import { isSignableStatus } from '@renderer/utils/transactionStatusGuards';
 import { CREATOR_SIGNATURE_TEXT } from '@renderer/utils/creatorSignatureText';
 import { createLogger } from '@renderer/utils/logger';
 
@@ -106,6 +117,7 @@ useWebsocketSubscription(TRANSACTION_ACTION, async (payload?: unknown) => {
   }
 });
 useSetDynamicLayout(LOGGED_IN_LAYOUT);
+const memberName = useMemberName();
 const route = useRoute();
 
 /* Injected */
@@ -164,49 +176,82 @@ const showExternal = computed(() => {
   );
 });
 
-const transactionIsInProgress = computed(
+const isInProgress = computed(() => isInProgressStatus(orgTransaction.value?.status));
+
+const description = computed(
   () =>
-    orgTransaction.value &&
-    [
-      TransactionStatus.NEW,
-      TransactionStatus.WAITING_FOR_EXECUTION,
-      TransactionStatus.WAITING_FOR_SIGNATURES,
-    ].includes(orgTransaction.value.status),
+    orgTransaction.value?.description?.trim() || localTransaction.value?.description?.trim() || '',
 );
 
-const isTransactionFailed = computed(() => {
-  return orgTransaction.value?.status === TransactionStatus.FAILED;
+// Reviewer data is only surfaced when the feature is on; with it off this is empty, which turns
+// off everything below that is derived from it.
+const reviewerLists = computed(() =>
+  FEATURE_REVIEWER_ENABLED ? (orgTransaction.value?.reviewerLists ?? []) : [],
+);
+
+// Shown to anyone who isn't a reviewer with something still to do on this transaction (signers,
+// observers, and reviewers who already acted), when they opened the details from Ready to Sign,
+// In Progress, Ready for Execution or Ready for Review.
+const hasPendingReview = computed(() => {
+  const userId = getOrganizationUserId(user.selectedOrganization);
+  return (
+    orgTransaction.value !== null &&
+    userId !== null &&
+    getPendingMemberships(orgTransaction.value, userId).length > 0
+  );
 });
 
-const isManualFlagVisible = computed(() => {
-  return orgTransaction.value?.isManual && transactionIsInProgress.value;
-});
-
-// Only shown to a signer who opened the details from the Ready to Sign tab. Reviewers and
-// In Progress viewers already get this context from the stepper.
 const isPendingReview = computed(
   () =>
-    FEATURE_REVIEWER_ENABLED &&
+    reviewerLists.value.length > 0 &&
     orgTransaction.value?.status === TransactionStatus.READY_FOR_REVIEW &&
-    router.previousTab === readyToSignTitle,
+    !hasPendingReview.value &&
+    [readyToSignTitle, inProgressTitle, readyForExecutionTitle, readyForReviewTitle].includes(
+      router.previousTab,
+    ),
 );
 
 // Rejection is a per-reviewer flag (TransactionReviewerListMember.accepted === false), not a
 // transaction status — submitReview never moves the transaction to a REJECTED state on
 // rejection, it stays READY_FOR_REVIEW, so this has to be computed from the member rows.
-const rejectedMembers = computed(() =>
-  (orgTransaction.value?.reviewerLists ?? [])
-    .flatMap(list => list.members)
-    .filter(member => member.accepted === false),
+// Only rejections whose signature verifies are surfaced: an invalid or unverifiable record is
+// shown as suspicious in the reviewer section but must not drive this warning.
+const rejectedMembers = computed(() => {
+  const transaction = orgTransaction.value;
+  if (!transaction) return [];
+  return reviewerLists.value.flatMap(list =>
+    list.members.filter(
+      member =>
+        member.accepted === false &&
+        verifyReviewSignature(transaction.id, transaction.transactionHash, member) === 'verified',
+    ),
+  );
+});
+
+// Whether the hash reviewers sign matches the creator's unsigned bytes. Hashing is async, so this
+// is held in a ref; a run whose transaction has since been replaced must not overwrite the result.
+// 'checking' until the first run finishes, so review can't be started on unverified data. Later
+// runs keep the previous result until they finish, so a refetch doesn't flicker the buttons.
+const reviewHashStatus = ref<ReviewHashStatus | 'checking'>('checking');
+watch(orgTransaction, async transaction => {
+  const result =
+    transaction && reviewerLists.value.length > 0
+      ? await checkReviewHashConsistency(transaction).catch(() => 'unchecked' as const)
+      : 'unchecked';
+  if (orgTransaction.value === transaction) reviewHashStatus.value = result;
+});
+
+const reviewHashMismatch = computed(() => reviewHashStatus.value === 'mismatch');
+
+const reviewBlocked = computed(
+  () => reviewHashStatus.value === 'mismatch' || reviewHashStatus.value === 'checking',
 );
 
-const hasRejection = computed(() => FEATURE_REVIEWER_ENABLED && rejectedMembers.value.length > 0);
+const reviewersSection = ref<InstanceType<typeof ReviewerSection> | null>(null);
 
-const isReviewInProgress = computed(() => isInProgressStatus(orgTransaction.value?.status));
-
-const rejectionNotes = computed(() =>
-  rejectedMembers.value.map(member => member.note).filter((note): note is string => !!note),
-);
+const scrollToReviewers = () => {
+  (reviewersSection.value?.$el as HTMLElement | undefined)?.scrollIntoView({ behavior: 'smooth' });
+};
 
 const executedAtLabel = computed(() => {
   switch (orgTransaction.value?.status) {
@@ -228,7 +273,7 @@ const validStartDate = computed(() => {
 });
 
 const formattedId = computed(() => {
-  const id = router.currentRoute.value.params.id;
+  const id = route.params.id;
   return id ? (Array.isArray(id) ? id[0] : id) : null;
 });
 
@@ -435,6 +480,7 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
           :organization-transaction="orgTransaction"
           :sdk-transaction="sdkTransaction as SDKTransaction"
           :local-transaction="localTransaction"
+          :review-blocked="reviewBlocked"
           :on-action="fetchTransaction"
         />
 
@@ -455,18 +501,10 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
               <div class="row flex-wrap">
                 <!-- Description -->
                 <div class="col-11">
-                  <div
-                    v-if="
-                      (
-                        orgTransaction?.description?.trim() ||
-                        localTransaction?.description?.trim() ||
-                        ''
-                      ).length > 0
-                    "
-                  >
+                  <div v-if="description">
                     <h4 :class="detailItemLabelClass">Description</h4>
                     <p :class="detailItemValueClass" data-testid="p-description-field">
-                      {{ orgTransaction?.description || localTransaction?.description }}
+                      {{ description }}
                     </p>
                   </div>
                 </div>
@@ -476,14 +514,19 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
               <div v-if="orgTransaction" class="d-flex flex-column gap-4 mt-5">
                 <div class="d-flex align-items-center column-gap-3 row-gap-2 flex-wrap">
                   <h2 class="text-title text-bold">Transaction Status</h2>
-                  <span v-if="isTransactionFailed" class="badge bg-danger text-break">
+                  <span
+                    v-if="orgTransaction.status === TransactionStatus.FAILED"
+                    class="badge bg-danger text-break"
+                  >
                     {{
                       getStatusFromCode(orgTransaction?.statusCode)
                         ? getStatusFromCode(orgTransaction?.statusCode)
                         : 'FAILED'
                     }}
                   </span>
-                  <span v-else-if="isManualFlagVisible" class="badge bg-info text-break"
+                  <span
+                    v-else-if="orgTransaction.isManual && isInProgress"
+                    class="badge bg-info text-break"
                     >Manual</span
                   >
                   <!-- Expiring Soon Badge -->
@@ -497,33 +540,68 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
                 <TransactionDetailsStatusStepper :transaction="orgTransaction" />
               </div>
 
+              <!-- Review data inconsistent -->
+              <div
+                v-if="reviewHashMismatch"
+                class="alert alert-danger mt-4 mb-0 cursor-pointer"
+                role="alert"
+                tabindex="0"
+                data-testid="alert-review-hash-mismatch"
+                @click="scrollToReviewers"
+                @keydown.enter="scrollToReviewers"
+              >
+                <p class="text-small text-bold mb-1">
+                  <i class="bi bi-exclamation-octagon-fill me-1"></i>The review data for this
+                  transaction is inconsistent
+                </p>
+                <p class="text-small mb-0">
+                  The stored transaction hash does not match the transaction bytes, so reviews are
+                  disabled. Contact your administrator.
+                </p>
+              </div>
+
               <!-- Review warnings -->
-              <div v-if="hasRejection || isPendingReview" class="mt-4">
+              <div v-if="rejectedMembers.length > 0 || isPendingReview" class="mt-4">
                 <div
-                  v-if="hasRejection"
-                  class="alert mb-0"
+                  v-if="rejectedMembers.length > 0"
+                  class="alert mb-0 cursor-pointer"
+                  tabindex="0"
+                  data-testid="alert-review-rejection"
+                  @click="scrollToReviewers"
+                  @keydown.enter="scrollToReviewers"
                   :class="
-                    isReviewInProgress
+                    isInProgress
                       ? 'alert-danger'
                       : 'bg-danger-subtle border-danger-subtle text-danger-emphasis'
                   "
                   role="alert"
                 >
-                  <p class="text-small mb-1" :class="{ 'text-bold': isReviewInProgress }">
-                    <i class="bi bi-x-circle-fill me-1"></i
-                    >{{
-                      isReviewInProgress
-                        ? 'This transaction was rejected by a reviewer'
-                        : 'A reviewer rejected this transaction'
-                    }}
+                  <p class="text-small mb-1" :class="{ 'text-bold': isInProgress }">
+                    <i class="bi bi-x-circle-fill me-1"></i>This transaction was rejected
                   </p>
-                  <ul v-if="rejectionNotes.length > 0" class="mb-0 ps-4">
-                    <li v-for="(note, i) in rejectionNotes" :key="i" class="text-small">
-                      {{ note }}
+                  <ul class="mb-0 ps-4">
+                    <li
+                      v-for="member in rejectedMembers"
+                      :key="member.userId"
+                      class="text-small"
+                      data-testid="li-review-rejection"
+                    >
+                      <span class="text-bold">{{ memberName(member.userId) }}</span><template
+                        v-if="member.note"
+                        >: {{ member.note }}</template
+                      >
                     </li>
                   </ul>
                 </div>
-                <div v-else-if="isPendingReview" class="alert alert-warning" role="alert">
+                <div
+                  v-else-if="isPendingReview"
+                  class="alert alert-warning cursor-pointer"
+                  role="alert"
+                  tabindex="0"
+                  data-testid="alert-pending-review"
+                  @click="scrollToReviewers"
+                  @keydown.enter="scrollToReviewers"
+                >
                   <p class="text-small mb-0">
                     <i class="bi bi-exclamation-triangle-fill me-1"></i>This transaction is awaiting
                     review
@@ -709,6 +787,12 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
                 :signers-public-keys="signersPublicKeys"
                 :show-external="showExternal"
               />
+
+              <!-- REVIEWERS -->
+              <template v-if="reviewerLists.length > 0 && orgTransaction">
+                <hr class="separator my-5" />
+                <ReviewerSection ref="reviewersSection" :transaction="orgTransaction" />
+              </template>
 
               <hr
                 v-if="orgTransaction?.observers && orgTransaction.observers.length > 0"
