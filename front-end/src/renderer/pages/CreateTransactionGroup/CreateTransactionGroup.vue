@@ -301,6 +301,13 @@ watch(groupDescription, value => {
     transactionGroup.setModified();
   }
 });
+// And back, so clearing the group (delete all, CSV re-import) also clears the field.
+watch(
+  () => transactionGroup.description,
+  value => {
+    groupDescription.value = value;
+  },
+);
 </script>
 <template>
   <div class="p-5">
@@ -352,7 +359,10 @@ watch(groupDescription, value => {
               type="submit"
               class="ms-4"
               log-label="save-transaction-group"
-              :log-metadata="{ itemCount: transactionGroup.groupItems.length, groupId: route.query.id }"
+              :log-metadata="{
+                itemCount: transactionGroup.groupItems.length,
+                groupId: route.query.id,
+              }"
               >Save Group</AppButton
             >
             <AppButton
@@ -594,11 +604,7 @@ watch(groupDescription, value => {
           >
             Delete Group
           </AppButton>
-          <AppButton
-            color="primary"
-            data-testid="button-continue-editing"
-            type="submit"
-          >
+          <AppButton color="primary" data-testid="button-continue-editing" type="submit">
             Continue Editing
           </AppButton>
         </div>

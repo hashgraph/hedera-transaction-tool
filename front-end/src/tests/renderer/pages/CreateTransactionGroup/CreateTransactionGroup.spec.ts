@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { reactive } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 
 import CreateTransactionGroup from '@renderer/pages/CreateTransactionGroup/CreateTransactionGroup.vue';
@@ -44,7 +45,7 @@ vi.mock('@renderer/stores/storeUser', () => ({
 }));
 
 vi.mock('@renderer/stores/storeTransactionGroup', () => ({
-  default: vi.fn(() => mocks.transactionGroupStore),
+  default: vi.fn(() => reactive(mocks.transactionGroupStore)),
 }));
 
 vi.mock('@renderer/stores/storeNextTransactionV2.ts', () => ({
@@ -161,7 +162,9 @@ describe('CreateTransactionGroup.vue', () => {
               '<div data-testid="p-empty-transaction-text">There are no Transactions at the moment.</div>',
           },
           ImportCSVController: {
-            template: '<div />',
+            emits: ['update:description'],
+            template:
+              '<button data-testid="csv-import-stub" @click="$emit(\'update:description\', \'From CSV\')" />',
           },
           RunningClockDatePicker: {
             template: '<div />',
@@ -265,13 +268,62 @@ describe('CreateTransactionGroup.vue', () => {
     expect(mocks.transactionGroupStore.clearGroup).toHaveBeenCalled();
   });
 
+  describe('group description sync', () => {
+    const descriptionInput = (wrapper: ReturnType<typeof mountCreateTransactionGroup>) =>
+      wrapper.find('[data-testid="input-transaction-group-description"]');
+
+    test('typing updates the store and marks the group modified', async () => {
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+
+      expect(mocks.transactionGroupStore.description).toBe('Typed');
+      expect(mocks.transactionGroupStore.setModified).toHaveBeenCalled();
+    });
+
+    test('a description set programmatically (CSV import) reaches the store', async () => {
+      const wrapper = mountCreateTransactionGroup();
+      await wrapper.find('[data-testid="csv-import-stub"]').trigger('click');
+      await flushPromises();
+
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', 'From CSV');
+      expect(mocks.transactionGroupStore.description).toBe('From CSV');
+    });
+
+    test('an import without a description row keeps the typed description', async () => {
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+      await flushPromises();
+
+      expect(mocks.transactionGroupStore.description).toBe('Typed');
+    });
+
+    test('a description already in the store (loaded draft) is shown without marking modified', async () => {
+      mocks.transactionGroupStore.description = 'From draft';
+      const wrapper = mountCreateTransactionGroup();
+      await flushPromises();
+
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', 'From draft');
+      expect(mocks.transactionGroupStore.setModified).not.toHaveBeenCalled();
+    });
+
+    test('clearing the store description also clears the field', async () => {
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+
+      reactive(mocks.transactionGroupStore).description = '';
+      await flushPromises();
+
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', '');
+    });
+  });
+
   test('check maxLength is set on description <input>', () => {
     const wrapper = mountCreateTransactionGroup();
     const element = wrapper.find('[data-testid="input-transaction-group-description"]').element;
     expect(element instanceof HTMLInputElement).toBe(true);
     const input = element as HTMLInputElement;
     expect(input.maxLength).toBe(4000);
-  })
+  });
 
   describe('group item row', () => {
     const baseItem = {
