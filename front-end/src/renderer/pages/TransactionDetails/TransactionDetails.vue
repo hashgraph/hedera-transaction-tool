@@ -119,6 +119,9 @@ const signatureKeyObject: Ref<SignatureAudit | null> = ref(null);
 const feePayer = ref<string | null>(null);
 const feePayerNickname = ref<string | null>(null);
 const groupDescription = ref<string | undefined>(undefined);
+const transactionDescription = computed(
+  () => (orgTransaction.value?.description || localTransaction.value?.description || '').trim(),
+);
 
 /* Computed */
 const transactionSpecificLabel = computed(() => {
@@ -452,26 +455,6 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
           </template>
           <template v-else>
             <div class="fill-remaining mt-5">
-              <div class="row flex-wrap">
-                <!-- Description -->
-                <div class="col-11">
-                  <div
-                    v-if="
-                      (
-                        orgTransaction?.description?.trim() ||
-                        localTransaction?.description?.trim() ||
-                        ''
-                      ).length > 0
-                    "
-                  >
-                    <h4 :class="detailItemLabelClass">Description</h4>
-                    <p :class="detailItemValueClass" data-testid="p-description-field">
-                      {{ orgTransaction?.description || localTransaction?.description }}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
               <!-- Transaction Status -->
               <div v-if="orgTransaction" class="d-flex flex-column gap-4 mt-5">
                 <div class="d-flex align-items-center column-gap-3 row-gap-2 flex-wrap">
@@ -533,15 +516,28 @@ const commonColClass = 'col-6 col-lg-5 col-xl-4 col-xxl-3 overflow-hidden py-3';
 
               <hr v-if="isLoggedInOrganization(user.selectedOrganization)" class="separator my-5" />
 
-              <!-- TRANSACTION GROUP DETAILS -->
-              <div v-if="groupDescription">
-                <h2 class="text-title text-bold mt-5">Transaction Group</h2>
+              <!-- DESCRIPTIONS -->
+              <div v-if="transactionDescription || groupDescription">
+                <h2 class="text-title text-bold mt-5">Description</h2>
 
                 <div class="row flex-wrap mt-5">
-                  <!-- Description -->
-                  <div class="col-18 col-lg-15 col-xl-12 col-xxl-9 overflow-hidden py-3">
-                    <h4 :class="detailItemLabelClass">Description</h4>
-                    <p :class="detailItemValueClass">{{ groupDescription }}</p>
+                  <div
+                    v-if="groupDescription"
+                    class="col-18 col-lg-15 col-xl-12 col-xxl-9 overflow-hidden py-3"
+                  >
+                    <h4 :class="detailItemLabelClass">Group</h4>
+                    <p :class="detailItemValueClass" data-testid="p-group-description-field">
+                      {{ groupDescription }}
+                    </p>
+                  </div>
+                  <div
+                    v-if="transactionDescription"
+                    class="col-18 col-lg-15 col-xl-12 col-xxl-9 overflow-hidden py-3"
+                  >
+                    <h4 :class="detailItemLabelClass">Transaction</h4>
+                    <p :class="detailItemValueClass" data-testid="p-description-field">
+                      {{ transactionDescription }}
+                    </p>
                   </div>
                 </div>
 
