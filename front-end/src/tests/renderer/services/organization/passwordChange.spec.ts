@@ -110,7 +110,7 @@ describe('changeOrganizationPassword', () => {
     expect(mocks.refetchOrganizationTokens).not.toHaveBeenCalled();
   });
 
-  test('stores the new password without a token, then rethrows, when signing in with it fails', async () => {
+  test('stores the new password, clears the stale token, then rethrows, when signing in with it fails', async () => {
     mocks.login.mockRejectedValue(new Error('Login failed'));
 
     await expect(changeOrganizationPassword(params)).rejects.toThrow('Login failed');
@@ -121,7 +121,7 @@ describe('changeOrganizationPassword', () => {
       'user-1',
       undefined,
       'enc:new-pass',
-      undefined,
+      '',
       undefined,
       true,
     );

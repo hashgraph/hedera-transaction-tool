@@ -39,13 +39,15 @@ export const changeOrganizationPassword = async (params: {
     ({ jwtToken } = await login(serverUrl, email, newPassword));
   } catch (error) {
     // The backend already has the new password. Store it anyway so a later reconnect uses the
-    // correct one, and surface the login error rather than any failure of this fallback.
+    // correct one, and clear the stored token, which the rotation just invalidated (an empty
+    // string clears it, whereas null/undefined leave it unchanged). Surface the login error
+    // rather than any failure of this fallback.
     await updateOrganizationCredentials(
       organizationId,
       userId,
       undefined,
       encryptedNewPassword,
-      undefined,
+      '',
       undefined,
       true,
     ).catch(() => undefined);
