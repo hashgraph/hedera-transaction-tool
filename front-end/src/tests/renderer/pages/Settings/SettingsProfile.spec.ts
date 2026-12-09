@@ -28,10 +28,12 @@ const mocks = vi.hoisted(() => ({
     refetchKeys: vi.fn(),
     setPassword: vi.fn(),
     selectOrganization: vi.fn(),
+    refetchOrganizationTokens: vi.fn(),
   },
   getPasswordAsync: vi.fn(),
   changePasswordUser: vi.fn(),
   organizationChangePassword: vi.fn(),
+  organizationLogin: vi.fn(),
   encryptOrganizationPassword: vi.fn(),
   updateOrganizationCredentials: vi.fn(),
   organizationLogout: vi.fn(),
@@ -84,6 +86,7 @@ vi.mock('@renderer/services/userService', () => ({
 
 vi.mock('@renderer/services/organization/auth', () => ({
   changePassword: mocks.organizationChangePassword,
+  login: mocks.organizationLogin,
 }));
 
 vi.mock('@renderer/services/organizationCredentials', () => ({
@@ -187,6 +190,10 @@ const clickConfirm = async (wrapper: ReturnType<typeof mountProfile>) => {
 describe('settings profile coverage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.organizationLogin.mockResolvedValue({ id: 1, jwtToken: 'new-jwt' });
+    mocks.updateOrganizationCredentials.mockResolvedValue(true);
+    // Second encrypt call in the org flow is the fresh JWT; first (the password) is overridden per test
+    mocks.encryptOrganizationPassword.mockImplementation(async (value: string) => `enc:${value}`);
     mocks.userStore.personal = { id: 'local-user-id', useKeychain: false, email: 'local@example.com' };
     mocks.userStore.selectedOrganization = null;
 
@@ -321,7 +328,7 @@ describe('settings profile coverage', () => {
         'local-user-id',
         undefined,
         encryptedBlob,
-        undefined,
+        'enc:new-jwt',
         undefined,
         true,
       );
@@ -334,6 +341,20 @@ describe('settings profile coverage', () => {
         (wrapper.find('[data-testid="input-new-password"]').element as HTMLInputElement).value,
       ).toBe('');
       expect(mocks.toastError).not.toHaveBeenCalled();
+    });
+
+    test('signs in again with the new password and refreshes the in-memory tokens', async () => {
+      mocks.getPasswordAsync.mockResolvedValueOnce(null);
+      mocks.organizationChangePassword.mockResolvedValueOnce(undefined);
+      mocks.updateOrganizationCredentials.mockResolvedValueOnce(true);
+
+      const wrapper = mountProfile();
+      await setPasswords(wrapper, STRONG_OLD, STRONG_NEW);
+      await openConfirm(wrapper);
+      await clickConfirm(wrapper);
+
+      expect(mocks.organizationLogin).toHaveBeenCalledWith(ORG.serverUrl, ORG.email, STRONG_NEW);
+      expect(mocks.userStore.refetchOrganizationTokens).toHaveBeenCalledTimes(1);
     });
 
     test('happy path (non-keychain): forwards the cached personal password as encryption key', async () => {
@@ -493,7 +514,7 @@ describe('settings profile coverage', () => {
         'local-user-id',
         undefined,
         'encrypted-blob',
-        undefined,
+        'enc:new-jwt',
         undefined,
         true,
       );

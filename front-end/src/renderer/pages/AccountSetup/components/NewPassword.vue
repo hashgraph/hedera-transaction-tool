@@ -2,13 +2,12 @@
 import { computed, ref, watch } from 'vue';
 
 import useUserStore from '@renderer/stores/storeUser';
-import useContactsStore from '@renderer/stores/storeContacts';
 
 import { ToastManager } from '@renderer/utils/ToastManager';
 import usePersonalPassword from '@renderer/composables/usePersonalPassword';
 
-import { changePassword } from '@renderer/services/organization/auth';
-import { updateOrganizationCredentials } from '@renderer/services/organizationCredentials';
+import { changeOrganizationPassword } from '@renderer/services/organization/passwordChange';
+import { getOrganizationCredentials } from '@renderer/services/organizationCredentials';
 
 import {
   assertIsLoggedInOrganization,
@@ -27,27 +26,25 @@ const props = defineProps<{
 
 /* Stores */
 const user = useUserStore();
-const contacts = useContactsStore();
 
 /* Composables */
 const toastManager = ToastManager.inject()
 const { getPassword, passwordModalOpened } = usePersonalPassword();
 
 /* State */
-const currentPassword = ref('');
 const newPassword = ref('');
+const confirmPassword = ref('');
 
-const currentPasswordInvalid = ref(false);
 const newPasswordInvalid = ref(false);
+const confirmPasswordInvalid = ref(false);
 
 const isLoading = ref(false);
 
 /* Computed */
 const isPrimaryButtonDisabled = computed(() => {
   return (
-    currentPassword.value.length === 0 ||
-    currentPasswordInvalid.value ||
-    !isPasswordStrong(newPassword.value).result
+    !isPasswordStrong(newPassword.value).result ||
+    confirmPassword.value !== newPassword.value
   );
 });
 
@@ -64,31 +61,35 @@ const handleChangePassword = async () => {
   });
   if (passwordModalOpened(personalPassword)) return;
 
-  if (!currentPasswordInvalid.value && !newPasswordInvalid.value) {
+  if (!newPasswordInvalid.value && !confirmPasswordInvalid.value) {
     try {
       isLoading.value = true;
 
-      await changePassword(
-        user.selectedOrganization.serverUrl,
-        currentPassword.value,
-        newPassword.value,
-      );
-
-      const isUpdated = await updateOrganizationCredentials(
+      // The temporary password was stored at sign in, so the user doesn't have to re-enter it
+      const credentials = await getOrganizationCredentials(
         user.selectedOrganization.id,
         user.personal.id,
-        undefined,
-        newPassword.value,
-        undefined,
-        personalPassword || undefined,
+        personalPassword || null,
       );
+      if (!credentials?.password) {
+        throw new Error('User credentials for this organization not found');
+      }
+
+      const isUpdated = await changeOrganizationPassword({
+        serverUrl: user.selectedOrganization.serverUrl,
+        organizationId: user.selectedOrganization.id,
+        userId: user.personal.id,
+        email: credentials.email,
+        currentPassword: credentials.password,
+        newPassword: newPassword.value,
+        personalPassword: personalPassword || null,
+      });
 
       if (!isUpdated) {
         throw new Error('User credentials for this organization not found');
       }
 
       await user.refetchUserState();
-      await contacts.fetch();
 
       props.handleContinue();
 
@@ -101,27 +102,28 @@ const handleChangePassword = async () => {
   }
 };
 
-const handleBlur = (inputType: string, value: string) => {
-  const isEmpty = value.length === 0;
-  // When any input loses focus, set its invalid state
-  if (inputType === 'currentPassword') {
-    // For current password, it is invalid if empty and the user should see the message
-    currentPasswordInvalid.value = isEmpty;
-  } else if (inputType === 'newPassword') {
-    // For new password, it is invalid if it is not strong, but don't show the message if it is empty
-    // as the button is disabled anyway
-    newPasswordInvalid.value = !isPasswordStrong(value).result && !isEmpty;
-  }
+const handleNewPasswordBlur = (value: string) => {
+  // Invalid if not strong, but don't show the message if empty as the button is disabled anyway
+  newPasswordInvalid.value = !isPasswordStrong(value).result && value.length > 0;
+};
+
+const handleConfirmPasswordBlur = (value: string) => {
+  confirmPasswordInvalid.value = value.length > 0 && value !== newPassword.value;
 };
 
 /* Watchers */
-watch(currentPassword, () => {
-  currentPasswordInvalid.value = false;
-});
-
 watch(newPassword, pass => {
   if (isPasswordStrong(pass).result || pass.length === 0) {
     newPasswordInvalid.value = false;
+  }
+  if (confirmPassword.value === pass) {
+    confirmPasswordInvalid.value = false;
+  }
+});
+
+watch(confirmPassword, pass => {
+  if (pass === newPassword.value) {
+    confirmPasswordInvalid.value = false;
   }
 });
 </script>
@@ -130,33 +132,35 @@ watch(newPassword, pass => {
   <div class="fill-remaining flex-start flex-column mt-4">
     <h1 class="text-display text-bold text-center">New Password</h1>
     <p class="text-main text-center mt-5">Please enter new password</p>
-    <form @submit.prevent="handleFormSubmit" class="row justify-content-center w-100 mt-5">
+    <form
+      v-focus-first-input
+      @submit.prevent="handleFormSubmit"
+      class="row justify-content-center w-100 mt-5"
+    >
       <div class="col-12 col-md-8 col-lg-6">
         <AppPasswordInput
-          v-model="currentPassword"
+          v-model="newPassword"
           :filled="true"
-          :class="{ 'is-invalid': currentPasswordInvalid }"
-          placeholder="Enter Temporary Password"
-          @blur="handleBlur('currentPassword', $event.target.value)"
+          :class="{ 'is-invalid': newPasswordInvalid }"
+          placeholder="New Password"
+          @blur="handleNewPasswordBlur($event.target.value)"
         />
-        <div v-if="currentPasswordInvalid" class="invalid-feedback">
-          Current password is required.
-        </div>
+        <div v-if="newPasswordInvalid" class="invalid-feedback">Invalid password.</div>
         <div class="mt-4">
           <AppPasswordInput
-            v-model="newPassword"
+            v-model="confirmPassword"
             :filled="true"
-            :class="{ 'is-invalid': newPasswordInvalid }"
-            placeholder="New Password"
-            @blur="handleBlur('newPassword', $event.target.value)"
+            :class="{ 'is-invalid': confirmPasswordInvalid }"
+            placeholder="Confirm New Password"
+            @blur="handleConfirmPasswordBlur($event.target.value)"
           />
-          <div v-if="newPasswordInvalid" class="invalid-feedback">Invalid password.</div>
+          <div v-if="confirmPasswordInvalid" class="invalid-feedback">Passwords do not match.</div>
         </div>
         <AppButton
           color="primary"
           size="large"
           type="submit"
-          class="w-100 mt-5"
+          class="w-100 mt-5 d-flex align-items-center justify-content-center"
           :loading="isLoading"
           :disabled="isPrimaryButtonDisabled"
           >Continue</AppButton

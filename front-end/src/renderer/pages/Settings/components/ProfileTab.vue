@@ -13,11 +13,8 @@ import useLoader from '@renderer/composables/useLoader';
 import useDateTimeSetting from '@renderer/composables/user/useDateTimeSetting.ts';
 
 import { changePassword } from '@renderer/services/userService';
-import { changePassword as organizationChangePassword } from '@renderer/services/organization/auth';
-import {
-  encryptOrganizationPassword,
-  updateOrganizationCredentials,
-} from '@renderer/services/organizationCredentials';
+import { changeOrganizationPassword } from '@renderer/services/organization/passwordChange';
+import { updateOrganizationCredentials } from '@renderer/services/organizationCredentials';
 import {
   createApiKey,
   getApiKeyStatus,
@@ -135,28 +132,15 @@ const handleChangePassword = async () => {
       });
       if (personalPassword === false) return; // user cancelled the personal-password modal
 
-      // Encrypt before the BE rotation so a keychain / personal-password failure aborts before
-      // the backend is touched.
-      const encryptedNewPassword = await encryptOrganizationPassword(
-        newPassword.value,
-        personalPassword || undefined,
-      );
-
-      await organizationChangePassword(
-        user.selectedOrganization.serverUrl,
-        currentPassword.value,
-        newPassword.value,
-      );
-
-      const isUpdated = await updateOrganizationCredentials(
-        user.selectedOrganization.id,
-        user.personal.id,
-        undefined,
-        encryptedNewPassword,
-        undefined,
-        undefined,
-        true,
-      );
+      const isUpdated = await changeOrganizationPassword({
+        serverUrl: user.selectedOrganization.serverUrl,
+        organizationId: user.selectedOrganization.id,
+        userId: user.personal.id,
+        email: user.selectedOrganization.email,
+        currentPassword: currentPassword.value,
+        newPassword: newPassword.value,
+        personalPassword: personalPassword || null,
+      });
 
       if (!isUpdated) {
         throw new Error('Failed to update organization credentials');
