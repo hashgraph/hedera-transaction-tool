@@ -250,15 +250,37 @@ describe('AccountSetup NewPassword.vue', () => {
     expect(wrapper.text()).toContain('Passwords do not match.');
   });
 
-  test('does not submit while a field is flagged invalid', async () => {
+  test('does not submit a mismatched password even if no field has been blurred', async () => {
     const { wrapper, newInput, confirmInput } = mountForm();
 
     await newInput.setValue(STRONG);
     await confirmInput.setValue('different');
-    await confirmInput.trigger('blur');
     await wrapper.find('form').trigger('submit');
     await flushPromises();
 
+    expect(mocks.getOrganizationCredentials).not.toHaveBeenCalled();
+    expect(mocks.changeOrganizationPassword).not.toHaveBeenCalled();
+  });
+
+  test('does not submit a weak password even if no field has been blurred', async () => {
+    const { wrapper, newInput, confirmInput } = mountForm();
+
+    await newInput.setValue('weak');
+    await confirmInput.setValue('weak');
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(mocks.getOrganizationCredentials).not.toHaveBeenCalled();
+    expect(mocks.changeOrganizationPassword).not.toHaveBeenCalled();
+  });
+
+  test('does not submit an empty form', async () => {
+    const { wrapper } = mountForm();
+
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+
+    expect(mocks.getPassword).not.toHaveBeenCalled();
     expect(mocks.changeOrganizationPassword).not.toHaveBeenCalled();
   });
 

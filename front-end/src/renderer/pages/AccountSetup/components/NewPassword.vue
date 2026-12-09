@@ -41,12 +41,11 @@ const confirmPasswordInvalid = ref(false);
 const isLoading = ref(false);
 
 /* Computed */
-const isPrimaryButtonDisabled = computed(() => {
-  return (
-    !isPasswordStrong(newPassword.value).result ||
-    confirmPassword.value !== newPassword.value
-  );
-});
+// The single source of truth for whether the form can be submitted. The invalid flags above
+// only drive the error messages (set on blur), so they must not be used for this.
+const isFormValid = computed(
+  () => isPasswordStrong(newPassword.value).result && confirmPassword.value === newPassword.value,
+);
 
 /* Handlers */
 const handleFormSubmit = async () => {
@@ -54,6 +53,8 @@ const handleFormSubmit = async () => {
 };
 
 const handleChangePassword = async () => {
+  if (!isFormValid.value) return;
+
   assertIsLoggedInOrganization(user.selectedOrganization);
   assertUserLoggedIn(user.personal);
   const personalPassword = getPassword(handleChangePassword, {
@@ -61,44 +62,42 @@ const handleChangePassword = async () => {
   });
   if (passwordModalOpened(personalPassword)) return;
 
-  if (!newPasswordInvalid.value && !confirmPasswordInvalid.value) {
-    try {
-      isLoading.value = true;
+  try {
+    isLoading.value = true;
 
-      // The temporary password was stored at sign in, so the user doesn't have to re-enter it
-      const credentials = await getOrganizationCredentials(
-        user.selectedOrganization.id,
-        user.personal.id,
-        personalPassword || null,
-      );
-      if (!credentials?.password) {
-        throw new Error('User credentials for this organization not found');
-      }
-
-      const isUpdated = await changeOrganizationPassword({
-        serverUrl: user.selectedOrganization.serverUrl,
-        organizationId: user.selectedOrganization.id,
-        userId: user.personal.id,
-        email: credentials.email,
-        currentPassword: credentials.password,
-        newPassword: newPassword.value,
-        personalPassword: personalPassword || null,
-      });
-
-      if (!isUpdated) {
-        throw new Error('User credentials for this organization not found');
-      }
-
-      await user.refetchUserState();
-
-      props.handleContinue();
-
-      toastManager.success('Password changed successfully');
-    } catch (error) {
-      toastManager.error(getErrorMessage(error, 'Failed to change password'));
-    } finally {
-      isLoading.value = false;
+    // The temporary password was stored at sign in, so the user doesn't have to re-enter it
+    const credentials = await getOrganizationCredentials(
+      user.selectedOrganization.id,
+      user.personal.id,
+      personalPassword || null,
+    );
+    if (!credentials?.password) {
+      throw new Error('User credentials for this organization not found');
     }
+
+    const isUpdated = await changeOrganizationPassword({
+      serverUrl: user.selectedOrganization.serverUrl,
+      organizationId: user.selectedOrganization.id,
+      userId: user.personal.id,
+      email: credentials.email,
+      currentPassword: credentials.password,
+      newPassword: newPassword.value,
+      personalPassword: personalPassword || null,
+    });
+
+    if (!isUpdated) {
+      throw new Error('User credentials for this organization not found');
+    }
+
+    await user.refetchUserState();
+
+    props.handleContinue();
+
+    toastManager.success('Password changed successfully');
+  } catch (error) {
+    toastManager.error(getErrorMessage(error, 'Failed to change password'));
+  } finally {
+    isLoading.value = false;
   }
 };
 
@@ -162,7 +161,7 @@ watch(confirmPassword, pass => {
           type="submit"
           class="w-100 mt-5 d-flex align-items-center justify-content-center"
           :loading="isLoading"
-          :disabled="isPrimaryButtonDisabled"
+          :disabled="!isFormValid"
           >Continue</AppButton
         >
       </div>
