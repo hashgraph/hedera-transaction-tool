@@ -6,6 +6,11 @@ import { flushPromises, mount } from '@vue/test-utils';
 import CreateTransactionGroup from '@renderer/pages/CreateTransactionGroup/CreateTransactionGroup.vue';
 
 const mocks = vi.hoisted(() => ({
+  userStore: {
+    keyPairs: [],
+    personal: { id: 'local-user-id' },
+    selectedOrganization: null as { serverUrl: string } | null,
+  },
   toastError: vi.fn(),
   getDisplayTransactionType: vi.fn(),
   transactionGroupStore: {
@@ -19,6 +24,7 @@ const mocks = vi.hoisted(() => ({
     getRequiredKeys: vi.fn(() => []),
     isModified: vi.fn(() => false),
     removeGroupItem: vi.fn(),
+    removeAllGroupItems: vi.fn(),
     saveGroup: vi.fn(),
     setModified: vi.fn(),
     updateTransactionValidStarts: vi.fn(),
@@ -37,11 +43,7 @@ vi.mock('vue-router', () => ({
 }));
 
 vi.mock('@renderer/stores/storeUser', () => ({
-  default: vi.fn(() => ({
-    keyPairs: [],
-    personal: { id: 'local-user-id' },
-    selectedOrganization: null,
-  })),
+  default: vi.fn(() => mocks.userStore),
 }));
 
 vi.mock('@renderer/stores/storeTransactionGroup', () => ({
@@ -110,10 +112,12 @@ vi.mock('@hiero-ledger/sdk', async importOriginal => {
 describe('CreateTransactionGroup.vue', () => {
   beforeEach(() => {
     mocks.toastError.mockReset();
+    mocks.userStore.selectedOrganization = null;
     mocks.transactionGroupStore.description = '';
     mocks.transactionGroupStore.groupItems = [];
     mocks.transactionGroupStore.sequential = false;
     mocks.transactionGroupStore.clearGroup.mockReset();
+    mocks.transactionGroupStore.removeAllGroupItems.mockReset();
     mocks.transactionGroupStore.setModified.mockReset();
     mocks.transactionGroupStore.updateTransactionValidStarts.mockReset();
     mocks.getDisplayTransactionType.mockReset();
@@ -265,7 +269,8 @@ describe('CreateTransactionGroup.vue', () => {
     await wrapper.find('[data-testid="button-delete-all"]').trigger('click');
     await wrapper.find('[data-testid="button-confirm-delete-all"]').trigger('click');
 
-    expect(mocks.transactionGroupStore.clearGroup).toHaveBeenCalled();
+    expect(mocks.transactionGroupStore.removeAllGroupItems).toHaveBeenCalled();
+    expect(mocks.transactionGroupStore.clearGroup).not.toHaveBeenCalled();
   });
 
   describe('group description sync', () => {
@@ -289,10 +294,41 @@ describe('CreateTransactionGroup.vue', () => {
       expect(mocks.transactionGroupStore.description).toBe('From CSV');
     });
 
-    test('an import without a description row keeps the typed description', async () => {
+    test('picking a CSV replaces the whole group, including the typed description', async () => {
+      mocks.transactionGroupStore.clearGroup.mockImplementation(() => {
+        reactive(mocks.transactionGroupStore).description = '';
+      });
+      mocks.userStore.selectedOrganization = { serverUrl: 'https://org.example.com' };
       const wrapper = mountCreateTransactionGroup();
       await descriptionInput(wrapper).setValue('Typed');
+
+      await wrapper.find('input[type="file"]').trigger('change');
       await flushPromises();
+
+      expect(mocks.transactionGroupStore.clearGroup).toHaveBeenCalled();
+      expect(mocks.transactionGroupStore.description).toBe('');
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', '');
+
+      await wrapper.find('[data-testid="csv-import-stub"]').trigger('click');
+      await flushPromises();
+      expect(mocks.transactionGroupStore.description).toBe('From CSV');
+    });
+
+    test('Delete All keeps the description', async () => {
+      mocks.transactionGroupStore.groupItems = [
+        {
+          rowKey: 'test-item-1',
+          description: 'transaction',
+          payerAccountId: '0.0.2',
+          transactionBytes: new Uint8Array([1]),
+          type: 'Account Create',
+          validStart: new Date(),
+        },
+      ];
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+      await wrapper.find('[data-testid="button-delete-all"]').trigger('click');
+      await wrapper.find('[data-testid="button-confirm-delete-all"]').trigger('click');
 
       expect(mocks.transactionGroupStore.description).toBe('Typed');
     });

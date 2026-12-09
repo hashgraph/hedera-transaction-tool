@@ -132,7 +132,7 @@ function handleDeleteAll() {
 }
 
 function handleConfirmDeleteAll() {
-  transactionGroup.clearGroup();
+  transactionGroup.removeAllGroupItems();
   showAreYouSure.value = false;
 }
 
@@ -240,6 +240,7 @@ function handleOnImportClick() {
 }
 
 async function handleOnFileChanged(e: Event) {
+  // An import replaces the whole group, so nothing from the previous one carries over.
   transactionGroup.clearGroup();
   const target = e.target as HTMLInputElement;
   selectedFile.value = target.files?.[0];

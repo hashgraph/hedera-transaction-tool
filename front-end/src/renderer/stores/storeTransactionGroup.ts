@@ -164,9 +164,7 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
     );
     const transaction = Transaction.fromBytes(groupItem.transactionBytes);
     if (uniqueValidStart.getTime() !== groupItem.validStart.getTime()) {
-      transaction.setTransactionId(
-        createTransactionId(groupItem.payerAccountId, uniqueValidStart),
-      );
+      transaction.setTransactionId(createTransactionId(groupItem.payerAccountId, uniqueValidStart));
       groupItem = {
         ...groupItem,
         transactionBytes: transaction.toBytes(),
@@ -222,6 +220,12 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
   function removeGroupItem(index: number) {
     groupItems.value = [...groupItems.value.slice(0, index), ...groupItems.value.slice(index + 1)];
     sortAndSyncGroupItems();
+    setModified();
+  }
+
+  // Removes every transaction but keeps the group's own fields (description, sequential, valid start).
+  function removeAllGroupItems() {
+    groupItems.value = [];
     setModified();
   }
 
@@ -456,9 +460,7 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
         return item;
       }
       const transaction = Transaction.fromBytes(item.transactionBytes);
-      transaction.setTransactionId(
-        createTransactionId(item.payerAccountId, item.validStart),
-      );
+      transaction.setTransactionId(createTransactionId(item.payerAccountId, item.validStart));
 
       return { ...item, transactionBytes: transaction.toBytes() };
     });
@@ -494,6 +496,7 @@ const useTransactionGroupStore = defineStore('transactionGroup', () => {
     fetchGroup,
     addGroupItem,
     removeGroupItem,
+    removeAllGroupItems,
     duplicateGroupItem,
     saveGroup,
     clearGroup,
