@@ -6,6 +6,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import CreateTransactionGroup from '@renderer/pages/CreateTransactionGroup/CreateTransactionGroup.vue';
 
 const mocks = vi.hoisted(() => ({
+  route: { query: {} },
   userStore: {
     keyPairs: [],
     personal: { id: 'local-user-id' },
@@ -33,9 +34,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave: vi.fn(),
-  useRoute: vi.fn(() => ({
-    query: {},
-  })),
+  useRoute: vi.fn(() => mocks.route),
   useRouter: vi.fn(() => ({
     previousTab: 'Drafts',
     push: vi.fn(),
@@ -112,6 +111,8 @@ vi.mock('@hiero-ledger/sdk', async importOriginal => {
 describe('CreateTransactionGroup.vue', () => {
   beforeEach(() => {
     mocks.toastError.mockReset();
+    mocks.route.query = {};
+    mocks.transactionGroupStore.fetchGroup.mockReset();
     mocks.userStore.selectedOrganization = null;
     mocks.transactionGroupStore.description = '';
     mocks.transactionGroupStore.groupItems = [];
@@ -294,7 +295,7 @@ describe('CreateTransactionGroup.vue', () => {
       expect(mocks.transactionGroupStore.description).toBe('From CSV');
     });
 
-    test('picking a CSV replaces the whole group, including the typed description', async () => {
+    test('picking a CSV without a description row leaves the field and store empty', async () => {
       mocks.transactionGroupStore.clearGroup.mockImplementation(() => {
         reactive(mocks.transactionGroupStore).description = '';
       });
@@ -305,13 +306,26 @@ describe('CreateTransactionGroup.vue', () => {
       await wrapper.find('input[type="file"]').trigger('change');
       await flushPromises();
 
+      // The CSV stub emits nothing here, like a file with no "Transaction Description" row.
       expect(mocks.transactionGroupStore.clearGroup).toHaveBeenCalled();
       expect(mocks.transactionGroupStore.description).toBe('');
       expect(descriptionInput(wrapper).element).toHaveProperty('value', '');
+    });
 
+    test('picking a CSV with a description row replaces the typed description', async () => {
+      mocks.transactionGroupStore.clearGroup.mockImplementation(() => {
+        reactive(mocks.transactionGroupStore).description = '';
+      });
+      mocks.userStore.selectedOrganization = { serverUrl: 'https://org.example.com' };
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+
+      await wrapper.find('input[type="file"]').trigger('change');
       await wrapper.find('[data-testid="csv-import-stub"]').trigger('click');
       await flushPromises();
+
       expect(mocks.transactionGroupStore.description).toBe('From CSV');
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', 'From CSV');
     });
 
     test('Delete All keeps the description', async () => {
@@ -333,12 +347,20 @@ describe('CreateTransactionGroup.vue', () => {
       expect(mocks.transactionGroupStore.description).toBe('Typed');
     });
 
-    test('a description already in the store (loaded draft) is shown without marking modified', async () => {
-      mocks.transactionGroupStore.description = 'From draft';
+    test('a loaded draft shows its description without marking the group modified', async () => {
+      mocks.route.query = { id: 'draft-1' };
+      mocks.transactionGroupStore.fetchGroup.mockImplementation(async () => {
+        reactive(mocks.transactionGroupStore).description = 'From draft';
+      });
       const wrapper = mountCreateTransactionGroup();
       await flushPromises();
 
+      expect(mocks.transactionGroupStore.fetchGroup).toHaveBeenCalledWith(
+        'draft-1',
+        expect.anything(),
+      );
       expect(descriptionInput(wrapper).element).toHaveProperty('value', 'From draft');
+      expect(mocks.transactionGroupStore.description).toBe('From draft');
       expect(mocks.transactionGroupStore.setModified).not.toHaveBeenCalled();
     });
 
