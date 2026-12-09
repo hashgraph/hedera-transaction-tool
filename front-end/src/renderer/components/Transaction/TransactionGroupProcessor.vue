@@ -339,7 +339,7 @@ async function sendSignedTransactionsToOrganization() {
       seq: i,
       transaction: {
         name: transaction.transactionMemo || `New ${getTransactionType(transaction)}`,
-        description: transaction.transactionMemo || '',
+        description: groupItem.description || '',
         transactionBytes: groupBytesHex[i],
         mirrorNetwork: network.network,
         signature: groupSignatureHex[i],

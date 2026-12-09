@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
 import { KeyList, PublicKey } from '@hiero-ledger/sdk';
 
@@ -116,11 +116,6 @@ async function saveTransactionGroup() {
 async function handleSaveGroup() {
   await saveTransactionGroup();
   await redirectToPreviousTransactionsTab(router);
-}
-
-function descriptionUpdated() {
-  transactionGroup.description = groupDescription.value;
-  transactionGroup.setModified();
 }
 
 function handleSequentialChange(value: boolean) {
@@ -297,6 +292,15 @@ onBeforeRouteLeave(async to => {
 
   return true;
 });
+
+/* Watchers */
+// Sync every change (typing, CSV import, draft load) to the store, which the processor reads on submit.
+watch(groupDescription, value => {
+  if (value !== transactionGroup.description) {
+    transactionGroup.description = value;
+    transactionGroup.setModified();
+  }
+});
 </script>
 <template>
   <div class="p-5">
@@ -323,7 +327,6 @@ onBeforeRouteLeave(async to => {
             >
             <AppInput
               v-model="groupDescription"
-              @update:modelValue="descriptionUpdated"
               filled
               placeholder="Enter Description"
               data-testid="input-transaction-group-description"
