@@ -20,6 +20,7 @@ describe('TransactionDto', () => {
       type: 'PAYMENT',
       transactionId: 'tx-123',
       description: 'desc',
+      transactionHash: '0xabc123',
       transactionBytes: Buffer.from('deadbeef', 'hex'),
       unsignedTransactionBytes: Buffer.from('deadbeef', 'hex'),
       status: 'PENDING',
@@ -42,6 +43,8 @@ describe('TransactionDto', () => {
     expect(dto.transactionBytes).toBe('deadbeef');
     expect(dto.unsignedTransactionBytes).toBe('deadbeef');
     expect(dto.signature).toBe('beef');
+    // the stored hash is passed through unchanged for review attestations
+    expect(dto.transactionHash).toBe('0xabc123');
 
     // dates should be converted to Date
     expect(dto.createdAt).toBeInstanceOf(Date);
