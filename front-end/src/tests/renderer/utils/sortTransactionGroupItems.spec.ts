@@ -10,6 +10,7 @@ import { TransactionNodeSortField } from '@renderer/utils/sortTransactionNodes.t
 describe('sortTransactionGroupItems', () => {
   const baseTransaction: ITransaction = {
     id: 0,
+    transactionHash: '0xhash',
     name: '',
     transactionId: '',
     type: BackEndTransactionType.ACCOUNT_CREATE,
