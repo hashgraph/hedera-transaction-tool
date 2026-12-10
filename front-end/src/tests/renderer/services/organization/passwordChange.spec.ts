@@ -136,6 +136,26 @@ describe('changeOrganizationPassword', () => {
     expect(mocks.refetchOrganizationTokens).not.toHaveBeenCalled();
   });
 
+  test('stores the new password and clears the token when encrypting the new token fails', async () => {
+    mocks.encryptOrganizationPassword
+      .mockResolvedValueOnce('enc:new-pass')
+      .mockRejectedValueOnce(new Error('Keychain unavailable'));
+
+    await expect(changeOrganizationPassword(params)).rejects.toThrow('Keychain unavailable');
+
+    expect(mocks.updateOrganizationCredentials).toHaveBeenCalledTimes(1);
+    expect(mocks.updateOrganizationCredentials).toHaveBeenCalledWith(
+      'org-1',
+      'user-1',
+      undefined,
+      'enc:new-pass',
+      '',
+      undefined,
+      true,
+    );
+    expect(mocks.refetchOrganizationTokens).not.toHaveBeenCalled();
+  });
+
   test('rethrows the login error even when the fallback password store also fails', async () => {
     mocks.login.mockRejectedValue(new Error('Login failed'));
     mocks.updateOrganizationCredentials.mockRejectedValue(new Error('DB write failed'));

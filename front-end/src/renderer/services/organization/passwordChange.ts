@@ -34,13 +34,15 @@ export const changeOrganizationPassword = async (params: {
 
   await changePassword(serverUrl, currentPassword, newPassword);
 
-  let jwtToken: string;
+  let encryptedJwtToken: string;
   try {
-    ({ jwtToken } = await login(serverUrl, email, newPassword));
+    const { jwtToken } = await login(serverUrl, email, newPassword);
+    encryptedJwtToken = await encryptOrganizationPassword(jwtToken, personalPassword);
   } catch (error) {
-    // The backend already has the new password. Store it anyway so a later reconnect uses the
+    // Signing in or encrypting the new token failed. The backend already has the new password,
+    // so store it anyway so a later reconnect uses the
     // correct one, and clear the stored token, which the rotation just invalidated (an empty
-    // string clears it, whereas null/undefined leave it unchanged). Surface the login error
+    // string clears it, whereas null/undefined leave it unchanged). Surface the original error
     // rather than any failure of this fallback.
     await updateOrganizationCredentials(
       organizationId,
@@ -53,8 +55,6 @@ export const changeOrganizationPassword = async (params: {
     ).catch(() => undefined);
     throw error;
   }
-
-  const encryptedJwtToken = await encryptOrganizationPassword(jwtToken, personalPassword);
 
   const isUpdated = await updateOrganizationCredentials(
     organizationId,
