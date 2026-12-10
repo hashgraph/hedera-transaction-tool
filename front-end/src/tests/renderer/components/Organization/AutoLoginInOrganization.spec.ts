@@ -8,6 +8,7 @@ import AutoLoginInOrganization from '@renderer/components/Organization/AutoLogin
 const mocks = vi.hoisted(() => ({
   userStore: {},
   refetchOrganizations: vi.fn(),
+  selectOrganization: vi.fn(),
   tryAutoSignIn: vi.fn(),
 }));
 
@@ -39,6 +40,8 @@ describe('AutoLoginInOrganization', () => {
         { id: 'org-1', nickname: 'Org', isServerActive: true, loginRequired: true, isLoading: false },
       ],
       refetchOrganizations: mocks.refetchOrganizations,
+      selectOrganization: mocks.selectOrganization,
+      selectedOrganization: null,
     });
   });
 
@@ -57,5 +60,45 @@ describe('AutoLoginInOrganization', () => {
     await wrapper.vm.triggerReauthentication();
 
     expect(mocks.refetchOrganizations).toHaveBeenCalled();
+  });
+
+  test('re-selects the stale logged-out selected org after sign in', async () => {
+    mocks.tryAutoSignIn.mockResolvedValue([]);
+    const selected = {
+      id: 'org-1',
+      isServerActive: true,
+      loginRequired: true,
+      isLoading: false,
+    };
+    (mocks.userStore as { selectedOrganization: unknown }).selectedOrganization = selected;
+    const wrapper = mountComponent();
+
+    await wrapper.vm.triggerReauthentication();
+
+    expect(mocks.selectOrganization).toHaveBeenCalledWith(selected);
+  });
+
+  test('does not re-select when nothing is selected', async () => {
+    mocks.tryAutoSignIn.mockResolvedValue([]);
+    const wrapper = mountComponent();
+
+    await wrapper.vm.triggerReauthentication();
+
+    expect(mocks.selectOrganization).not.toHaveBeenCalled();
+  });
+
+  test('does not re-select an organization that is already logged in', async () => {
+    mocks.tryAutoSignIn.mockResolvedValue([]);
+    (mocks.userStore as { selectedOrganization: unknown }).selectedOrganization = {
+      id: 'org-1',
+      isServerActive: true,
+      loginRequired: false,
+      isLoading: false,
+    };
+    const wrapper = mountComponent();
+
+    await wrapper.vm.triggerReauthentication();
+
+    expect(mocks.selectOrganization).not.toHaveBeenCalled();
   });
 });
