@@ -118,6 +118,49 @@ describe('reconnectOrganization', () => {
     expect(loginMock).toHaveBeenCalledTimes(2);
   });
 
+  test('a failed shared login is not cached and later reconnects log in again', async () => {
+    mockOrgs.push({ id: '1', serverUrl: 'https://org', nickname: 'Org' });
+    mockPersonal = { isLoggedIn: true, id: 'u1', password: 'pw' };
+    getAuthTokenMock.mockReturnValue(null as unknown as string);
+    getOrganizationCredentialsMock.mockResolvedValue({ email: 'a@b.c', password: 'x' });
+    loginMock.mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ jwtToken: 'jwt' });
+    const { reconnectOrganization } = await import('@renderer/services/organization/reconnect');
+    const state = await import('@renderer/stores/versionState');
+    performVersionCheckMock.mockImplementation(async (url: string) => {
+      state.setVersionDataForOrg(url, {
+        latestSupportedVersion: '1.0.0',
+        minimumSupportedVersion: '0.9.0',
+        updateUrl: null,
+      });
+    });
+
+    await expect(reconnectOrganization('https://org')).rejects.toThrow('boom');
+    await expect(reconnectOrganization('https://org')).resolves.toEqual({ success: true });
+    expect(loginMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not deadlock when a reconnect re-enters reconnect for the same org', async () => {
+    mockOrgs.push({ id: '1', serverUrl: 'https://org', nickname: 'Org' });
+    const { reconnectOrganization } = await import('@renderer/services/organization/reconnect');
+    const state = await import('@renderer/stores/versionState');
+    let reentered = false;
+    // refetchUserState hitting a 401 re-enters reconnect via the axios retry path
+    refetchUserStateMock.mockImplementationOnce(async () => {
+      reentered = true;
+      await reconnectOrganization('https://org');
+    });
+    performVersionCheckMock.mockImplementation(async (url: string) => {
+      state.setVersionDataForOrg(url, {
+        latestSupportedVersion: '1.0.0',
+        minimumSupportedVersion: '0.9.0',
+        updateUrl: null,
+      });
+    });
+
+    await expect(reconnectOrganization('https://org')).resolves.toEqual({ success: true });
+    expect(reentered).toBe(true);
+  });
+
   test('returns success when version check passes and connects websocket', async () => {
     mockOrgs.push({ id: '1', serverUrl: 'https://org', nickname: 'Org' });
     const { reconnectOrganization } = await import('@renderer/services/organization/reconnect');

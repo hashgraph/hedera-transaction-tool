@@ -26,25 +26,27 @@ type ReconnectResult = {
   requiresUpdate?: boolean;
 };
 
-const inFlightReconnects = new Map<string, Promise<ReconnectResult>>();
+const inFlightLogins = new Map<string, Promise<string>>();
 
 /**
- * Single-flight per server: concurrent callers (e.g. several requests that all
- * hit an expired token at once) share one reconnect, and therefore one
- * POST /auth/login, instead of each logging in and tripping the login throttle.
+ * Single-flight per server for the login step only: concurrent reconnects
+ * (e.g. several requests that all hit an expired token at once) share one
+ * POST /auth/login instead of each tripping the login throttle. Only the login
+ * is shared, never the whole reconnect: a reconnect can itself trigger a 401
+ * retry that reconnects the same org, which would deadlock on its own promise.
  */
-export function reconnectOrganization(serverUrl: string): Promise<ReconnectResult> {
-  const existing = inFlightReconnects.get(serverUrl);
+function loginSingleFlight(serverUrl: string, doLogin: () => Promise<string>): Promise<string> {
+  const existing = inFlightLogins.get(serverUrl);
   if (existing) return existing;
 
-  const promise = performReconnect(serverUrl).finally(() => {
-    inFlightReconnects.delete(serverUrl);
+  const promise = doLogin().finally(() => {
+    inFlightLogins.delete(serverUrl);
   });
-  inFlightReconnects.set(serverUrl, promise);
+  inFlightLogins.set(serverUrl, promise);
   return promise;
 }
 
-async function performReconnect(serverUrl: string): Promise<ReconnectResult> {
+export async function reconnectOrganization(serverUrl: string): Promise<ReconnectResult> {
   const userStore = useUserStore();
   const ws = useWebsocketConnection();
   const orgConnection = useOrganizationConnection();
@@ -66,22 +68,21 @@ async function performReconnect(serverUrl: string): Promise<ReconnectResult> {
 
       if (credentials?.password) {
         try {
-          const { jwtToken } = await login(
-            org.serverUrl,
-            credentials.email,
-            credentials.password,
-          );
+          await loginSingleFlight(org.serverUrl, async () => {
+            const { jwtToken } = await login(org.serverUrl, credentials.email, credentials.password);
 
-          await updateOrganizationCredentials(
-            org.id,
-            user.id,
-            undefined,
-            undefined,
-            jwtToken,
-            user.password ?? undefined,
-          );
+            await updateOrganizationCredentials(
+              org.id,
+              user.id,
+              undefined,
+              undefined,
+              jwtToken,
+              user.password ?? undefined,
+            );
 
-          await userStore.refetchOrganizationTokens();
+            await userStore.refetchOrganizationTokens();
+            return jwtToken;
+          });
         } catch (loginError) {
           // HTTP 426 from /auth/login means the backend rejected the client
           // as below its minimum supported version. If the 426 payload has
