@@ -238,6 +238,49 @@ describe('AxiosWithCredentials', () => {
     expect(reconnectOrganization).toHaveBeenCalledWith('https://tt.example.com.attacker.io');
   });
 
+  test('401 recovery keeps a token that another request already refreshed', async () => {
+    mockOrgs.length = 0;
+    Object.keys(mockTokens).forEach(key => delete mockTokens[key]);
+    const { reconnectOrganization } = await import('@renderer/services/organization');
+    vi.mocked(reconnectOrganization).mockClear();
+
+    const requestUrl = 'https://refreshed.example.com/users/me';
+    mockOrgs.push({ serverUrl: 'https://refreshed.example.com', id: 'refreshed-org' });
+    mockTokens['refreshed-org'] = 'old-token';
+    // the first request fails with the old token; meanwhile another request refreshes it
+    mock
+      .onGet(requestUrl)
+      .replyOnce(() => {
+        mockTokens['refreshed-org'] = 'fresh-token';
+        return [401];
+      })
+      .onGet(requestUrl)
+      .reply(config => [successStatus, config.headers?.Authorization]);
+
+    const response = await axiosWithCredentials.get(requestUrl);
+
+    expect(mockTokens['refreshed-org']).toBe('fresh-token');
+    expect(response.data).toBe('bearer fresh-token');
+    expect(reconnectOrganization).not.toHaveBeenCalled();
+  });
+
+  test('401 recovery clears the token and reconnects when it is still the one that failed', async () => {
+    mockOrgs.length = 0;
+    Object.keys(mockTokens).forEach(key => delete mockTokens[key]);
+    const { reconnectOrganization } = await import('@renderer/services/organization');
+    vi.mocked(reconnectOrganization).mockClear();
+
+    const requestUrl = 'https://expired.example.com/users/me';
+    mockOrgs.push({ serverUrl: 'https://expired.example.com', id: 'expired-org' });
+    mockTokens['expired-org'] = 'expired-token';
+    mock.onGet(requestUrl).replyOnce(401).onGet(requestUrl).reply(successStatus, responseData);
+
+    await axiosWithCredentials.get(requestUrl);
+
+    expect(mockTokens['expired-org']).toBeNull();
+    expect(reconnectOrganization).toHaveBeenCalledWith('https://expired.example.com');
+  });
+
   test('post()', async () => {
     mock.onPost(url, requestData).reply(successStatus, responseData);
     mockOrgs.push({ serverUrl: url, id: orgId });
