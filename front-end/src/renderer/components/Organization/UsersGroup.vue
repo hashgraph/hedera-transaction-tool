@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 
 import useContactsStore from '@renderer/stores/storeContacts';
+import useMemberName from '@renderer/composables/useMemberName';
 
 import AppButton from '@renderer/components/ui/AppButton.vue';
 import UserSelectModal from '@renderer/components/Organization/UserSelectModal.vue';
@@ -18,6 +19,9 @@ const emit = defineEmits(['update:userIds']);
 
 /* Stores */
 const contacts = useContactsStore();
+
+/* Composables */
+const memberName = useMemberName();
 
 /* State */
 const selectUserModalShown = ref(false);
@@ -56,7 +60,7 @@ const handleRemoveObserver = (userId: number) => {
     </div>
     <div class="mt-3">
       <ul class="d-flex flex-wrap gap-3">
-        <template v-for="({ user, nickname }, i) in users" :key="user.email">
+        <template v-for="({ user }, i) in users" :key="user.email">
           <li class="text-center badge-bg rounded py-2 px-3">
             <p class="text-small text-nowrap">
               <span
@@ -65,9 +69,8 @@ const handleRemoveObserver = (userId: number) => {
                 @click="handleRemoveObserver(user.id)"
               ></span>
               <span :data-testid="`span-group-email-${i}`">
-                {{ user.email }}
+                {{ memberName(user.id) }}
               </span>
-              <span v-if="nickname.trim().length > 0"> ({{ nickname }})</span>
             </p>
           </li>
         </template>
