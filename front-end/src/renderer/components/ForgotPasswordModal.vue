@@ -147,12 +147,13 @@ async function handleNewPassword() {
     // Update organization credentials, if they exist.
     // If not, ignore as the password has already been submitted to the backend
     // and the user will now go through the process as if for the first time.
+    // The reset invalidated the stored JWT, so clear it (null) along with the password update.
     await updateOrganizationCredentials(
       user.selectedOrganization.id,
       user.personal.id,
       undefined,
       newPassword.value,
-      undefined,
+      null,
       personalPassword.value,
     );
 

@@ -82,12 +82,13 @@ const setupOrganization = async (setup: ModelValue, jwtToken: string) => {
     setup.temporaryOrganizationPassword,
     setup.newOrganizationPassword,
   );
+  // The password change invalidated the JWT stored above, so clear it (null)
   await updateOrganizationCredentials(
     organizationId,
     props.personalUser.personalId,
     undefined,
     setup.newOrganizationPassword,
-    undefined,
+    null,
     props.personalUser.password ?? undefined,
   );
 
