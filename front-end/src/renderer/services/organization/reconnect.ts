@@ -26,23 +26,25 @@ type ReconnectResult = {
   requiresUpdate?: boolean;
 };
 
-const inFlightLogins = new Map<string, Promise<string>>();
+const inFlightLogins = new Map<string, Promise<void>>();
 
 /**
- * Single-flight per server for the login step only: concurrent reconnects
- * (e.g. several requests that all hit an expired token at once) share one
- * POST /auth/login instead of each tripping the login throttle. Only the login
- * is shared, never the whole reconnect: a reconnect can itself trigger a 401
- * retry that reconnects the same org, which would deadlock on its own promise.
+ * Single-flight per local user + organization for the credential lookup and
+ * login only: concurrent reconnects (e.g. several requests that all hit an
+ * expired token at once) share one POST /auth/login instead of each tripping the
+ * login throttle. The key includes the user so a logout/login can't join the
+ * previous user's login. Only this step is shared, never the whole reconnect: a
+ * reconnect can itself trigger a 401 retry that reconnects the same org, which
+ * would deadlock on its own promise.
  */
-function loginSingleFlight(serverUrl: string, doLogin: () => Promise<string>): Promise<string> {
-  const existing = inFlightLogins.get(serverUrl);
+function loginSingleFlight(key: string, doLogin: () => Promise<void>): Promise<void> {
+  const existing = inFlightLogins.get(key);
   if (existing) return existing;
 
   const promise = doLogin().finally(() => {
-    inFlightLogins.delete(serverUrl);
+    inFlightLogins.delete(key);
   });
-  inFlightLogins.set(serverUrl, promise);
+  inFlightLogins.set(key, promise);
   return promise;
 }
 
@@ -64,41 +66,42 @@ export async function reconnectOrganization(serverUrl: string): Promise<Reconnec
     // const token = getAuthTokenFromSessionStorage(org.serverUrl);
     const token = userStore.getJwtToken(org.id);
     if (!token && user && user.isLoggedIn && (user.password || user.useKeychain)) {
-      const credentials = await getOrganizationCredentials(org.id, user.id, user.password);
+      try {
+        await loginSingleFlight(`${user.id}:${org.id}`, async () => {
+          // A login that finished after our token check already stored a fresh token
+          if (userStore.getJwtToken(org.id)) return;
 
-      if (credentials?.password) {
-        try {
-          await loginSingleFlight(org.serverUrl, async () => {
-            const { jwtToken } = await login(org.serverUrl, credentials.email, credentials.password);
+          const credentials = await getOrganizationCredentials(org.id, user.id, user.password);
+          if (!credentials?.password) return;
 
-            await updateOrganizationCredentials(
-              org.id,
-              user.id,
-              undefined,
-              undefined,
-              jwtToken,
-              user.password ?? undefined,
-            );
+          const { jwtToken } = await login(org.serverUrl, credentials.email, credentials.password);
 
-            await userStore.refetchOrganizationTokens();
-            return jwtToken;
+          await updateOrganizationCredentials(
+            org.id,
+            user.id,
+            undefined,
+            undefined,
+            jwtToken,
+            user.password ?? undefined,
+          );
+
+          await userStore.refetchOrganizationTokens();
+        });
+      } catch (loginError) {
+        // HTTP 426 from /auth/login means the backend rejected the client
+        // as below its minimum supported version. If the 426 payload has
+        // valid version metadata, the global axios interceptor records it
+        // and the derived status drives MandatoryUpgrade.
+        // Swallow the error so we don't double-surface it as a generic
+        // "Failed to Sign In" toast; the version-check path below decides
+        // whether this is requiresUpdate vs a generic reconnect failure.
+        if (loginError instanceof RequestError && loginError.status === 426) {
+          sawLogin426 = true;
+          logger.info('Org login returned 426 during reconnect; deferring to version check', {
+            serverUrl,
           });
-        } catch (loginError) {
-          // HTTP 426 from /auth/login means the backend rejected the client
-          // as below its minimum supported version. If the 426 payload has
-          // valid version metadata, the global axios interceptor records it
-          // and the derived status drives MandatoryUpgrade.
-          // Swallow the error so we don't double-surface it as a generic
-          // "Failed to Sign In" toast; the version-check path below decides
-          // whether this is requiresUpdate vs a generic reconnect failure.
-          if (loginError instanceof RequestError && loginError.status === 426) {
-            sawLogin426 = true;
-            logger.info('Org login returned 426 during reconnect; deferring to version check', {
-              serverUrl,
-            });
-          } else {
-            throw loginError;
-          }
+        } else {
+          throw loginError;
         }
       }
     }
