@@ -7,6 +7,8 @@ import { type ITransactionFull, TransactionStatus } from '@shared/interfaces';
 import TransactionDetails from '@renderer/pages/TransactionDetails/TransactionDetails.vue';
 import { ToastManager } from '@renderer/utils/ToastManager.ts';
 import useWebsocketSubscription from '@renderer/composables/useWebsocketSubscription';
+import { getStatusFromCode, isLoggedInOrganization } from '@renderer/utils';
+import { getTransaction } from '@renderer/services/transactionService';
 
 const toastManager = new ToastManager();
 
@@ -18,6 +20,7 @@ const { lookupMock, forgetMock, computeSignatureKeyMock, loggerErrorMock } = vi.
 }));
 
 const userStore = {
+  keyPairs: [] as unknown[],
   selectedOrganization: {
     userId: 1,
     serverUrl: 'https://org.example.com',
@@ -27,6 +30,7 @@ const userStore = {
 
 const contactsStore = {
   contacts: [] as unknown[],
+  getContact: () => undefined,
 };
 
 const notificationsStore = {
@@ -35,19 +39,12 @@ const notificationsStore = {
 };
 
 const routerMock = {
-  currentRoute: {
-    value: {
-      params: {
-        id: '101',
-      },
-    },
-  },
   back: vi.fn(),
   push: vi.fn(),
   previousTab: undefined as string | undefined,
 };
 
-const routeMock = { query: {} as Record<string, string> };
+const routeMock = { params: { id: '101' }, query: {} as Record<string, string> };
 
 vi.mock('@hiero-ledger/sdk', async importOriginal => {
   const actual = await importOriginal<typeof import('@hiero-ledger/sdk')>();
@@ -91,6 +88,27 @@ vi.mock('@renderer/stores/storeNetwork', () => ({
 vi.mock('@renderer/stores/storeContacts', () => ({
   default: vi.fn(() => contactsStore),
 }));
+
+const hashCheckMock = vi.hoisted(() => vi.fn());
+vi.mock('@renderer/services/reviewerReviewService', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  checkReviewHashConsistency: hashCheckMock,
+}));
+
+// The signature check itself is covered in the shared spec. Here a record verifies exactly when the
+// transaction's hash is the "good" one, so tests choose the outcome with the hash they give it.
+const GOOD_HASH = '0xgood';
+const verifySignatureMock = vi.hoisted(() => vi.fn());
+vi.mock('@renderer/utils/reviewerReviewVerification', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  verifyReviewSignature: verifySignatureMock,
+}));
+const resetReviewVerification = () => {
+  hashCheckMock.mockReset().mockResolvedValue('consistent');
+  verifySignatureMock
+    .mockReset()
+    .mockImplementation((_id, hash) => (hash === GOOD_HASH ? 'verified' : 'invalid'));
+};
 
 vi.mock('@renderer/stores/storeNotifications.ts', () => ({
   default: vi.fn(() => notificationsStore),
@@ -144,6 +162,7 @@ vi.mock('@renderer/utils', () => ({
   getErrorMessage: vi.fn((error: unknown, fallback: string) =>
     error instanceof Error ? error.message : fallback,
   ),
+  getOrganizationUserId: vi.fn((org: { userId?: number } | null) => org?.userId ?? null),
   getStatusFromCode: vi.fn(() => null),
   getUInt8ArrayFromBytesString: vi.fn(() => new Uint8Array([1, 2])),
   hexToUint8Array: vi.fn(() => new Uint8Array([1, 2])),
@@ -157,8 +176,22 @@ vi.mock('@renderer/components/Transaction/Details/txTypeComponentMapping', () =>
   },
 }));
 
+// Someone else still has to review, so the viewer isn't the one with something to do
+const pendingOtherReviewer = [
+  {
+    id: 1,
+    name: null,
+    description: null,
+    threshold: 1,
+    members: [
+      { userId: 2, userKey: null, accepted: null, signature: null, note: null, actionedAt: null },
+    ],
+  },
+];
+
 const baseTransaction: Partial<ITransactionFull> = {
   id: 101,
+  transactionHash: GOOD_HASH,
   name: 'tx',
   description: '',
   transactionId: '0.0.101@123456.0001',
@@ -214,6 +247,7 @@ describe('TransactionDetails.vue review warnings', () => {
     lookupMock.mockReset();
     forgetMock.mockReset();
     computeSignatureKeyMock.mockReset().mockResolvedValue(null);
+    resetReviewVerification();
     toastManager.reset();
     routerMock.previousTab = undefined;
   });
@@ -318,10 +352,99 @@ describe('TransactionDetails.vue review warnings', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   });
 
+  test.each(['In Progress', 'Ready for Execution'])(
+    'shows the awaiting-review warning when opened from %s',
+    async tab => {
+      routerMock.previousTab = tab;
+      const wrapper = await mountTransactionDetails(
+        makeOrgTransaction({
+          status: TransactionStatus.READY_FOR_REVIEW,
+          reviewerLists: pendingOtherReviewer,
+        }),
+      );
+      expect(wrapper.find('[data-testid="alert-pending-review"]').exists()).toBe(true);
+    },
+  );
+
+  test('shows the warning from Ready for Review once the reviewer has acted', async () => {
+    routerMock.previousTab = 'Ready for Review';
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: [
+          {
+            id: 1,
+            name: null,
+            description: null,
+            threshold: 2,
+            members: [
+              {
+                userId: 1,
+                userKey: null,
+                accepted: true,
+                signature: 'aa',
+                note: null,
+                actionedAt: null,
+              },
+              {
+                userId: 2,
+                userKey: null,
+                accepted: null,
+                signature: null,
+                note: null,
+                actionedAt: null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(wrapper.find('[data-testid="alert-pending-review"]').exists()).toBe(true);
+  });
+
+  test('does not show the awaiting-review warning from other tabs', async () => {
+    routerMock.previousTab = 'History';
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW, reviewerLists: [] }),
+    );
+    expect(wrapper.find('[data-testid="alert-pending-review"]').exists()).toBe(false);
+  });
+
+  test('does not show the awaiting-review warning to a reviewer who still has a pending review', async () => {
+    routerMock.previousTab = 'Ready to Sign';
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: [
+          {
+            id: 1,
+            name: null,
+            description: null,
+            threshold: 1,
+            members: [
+              {
+                userId: 1,
+                userKey: null,
+                accepted: null,
+                signature: null,
+                note: null,
+                actionedAt: null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(wrapper.find('[data-testid="alert-pending-review"]').exists()).toBe(false);
+  });
+
   test('shows the awaiting-review warning when pending review with no rejections', async () => {
     routerMock.previousTab = 'Ready to Sign';
     const wrapper = await mountTransactionDetails(
-      makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW, reviewerLists: [] }),
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: pendingOtherReviewer,
+      }),
     );
 
     const alert = wrapper.find('[role="alert"]');
@@ -330,8 +453,8 @@ describe('TransactionDetails.vue review warnings', () => {
     expect(alert.text()).toContain('This transaction is awaiting review');
   });
 
-  test('hides the awaiting-review warning when not opened from the Ready to Sign tab', async () => {
-    for (const tab of ['In Progress', 'Ready for Review', undefined]) {
+  test('hides the awaiting-review warning when opened from other tabs or with no tab', async () => {
+    for (const tab of ['History', undefined]) {
       routerMock.previousTab = tab;
       const wrapper = await mountTransactionDetails(
         makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW, reviewerLists: [] }),
@@ -359,20 +482,50 @@ describe('TransactionDetails.vue review warnings', () => {
     const alert = wrapper.find('[role="alert"]');
     expect(alert.exists()).toBe(true);
     expect(alert.classes()).toContain('alert-danger');
-    expect(alert.text()).toContain('This transaction was rejected by a reviewer');
+    expect(alert.text()).toContain('This transaction was rejected');
 
     const text = alert.find('p.text-small');
     expect(text.classes()).toContain('text-bold');
 
     const items = alert.findAll('li');
     expect(items).toHaveLength(1);
-    expect(items[0].text()).toBe('bad idea');
+    expect(items[0].text()).toBe('User 1: bad idea');
 
     // Only the rejection banner renders, not a separate pending-review warning.
     expect(wrapper.findAll('[role="alert"]')).toHaveLength(1);
   });
 
-  test('shows the resolved-style rejection banner without a note when fully resolved', async () => {
+  test('does not show the rejection banner for a rejection that fails verification', async () => {
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({
+        // A hash the signature doesn't match, so the rejection fails verification
+        transactionHash: '0xbad',
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: [
+          {
+            id: 1,
+            name: null,
+            description: null,
+            threshold: 1,
+            members: [
+              {
+                userId: 1,
+                userKey: null,
+                accepted: false,
+                signature: 'aa',
+                note: 'x',
+                actionedAt: null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(wrapper.text()).not.toContain('This transaction was rejected');
+  });
+
+  test('shows the resolved-style rejection banner, naming the reviewer, when fully resolved', async () => {
     const wrapper = await mountTransactionDetails(
       makeOrgTransaction({
         status: TransactionStatus.EXECUTED,
@@ -391,15 +544,16 @@ describe('TransactionDetails.vue review warnings', () => {
     const alert = wrapper.find('[role="alert"]');
     expect(alert.exists()).toBe(true);
     expect(alert.classes()).toContain('bg-danger-subtle');
-    expect(alert.text()).toContain('A reviewer rejected this transaction');
+    expect(alert.text()).toContain('This transaction was rejected');
 
     const text = alert.find('p.text-small');
     expect(text.classes()).not.toContain('text-bold');
 
-    expect(alert.findAll('li')).toHaveLength(0);
+    // Still named, but with no note to show after the name
+    expect(alert.findAll('li').map(li => li.text())).toEqual(['User 1']);
   });
 
-  test('only lists rejection notes that are non-empty, across multiple reviewer lists', async () => {
+  test('lists each rejection by name, with a note only when there is one, across reviewer lists', async () => {
     const wrapper = await mountTransactionDetails(
       makeOrgTransaction({
         status: TransactionStatus.READY_FOR_REVIEW,
@@ -427,7 +581,7 @@ describe('TransactionDetails.vue review warnings', () => {
 
     const alert = wrapper.find('[role="alert"]');
     const items = alert.findAll('li').map(li => li.text());
-    expect(items).toEqual(['first note', 'second note']);
+    expect(items).toEqual(['User 1: first note', 'User 2', 'User 3: second note']);
   });
 });
 
@@ -598,5 +752,332 @@ describe('TransactionDetails.vue — fetch failure reporting and recovery', () =
       name: 'transactions',
       query: { tab: undefined },
     });
+  });
+});
+
+describe('TransactionDetails.vue reviewer section and banners', () => {
+  const lists = (accepted: boolean | null) => [
+    {
+      id: 1,
+      name: 'Treasury',
+      description: null,
+      threshold: 1,
+      members: [
+        {
+          userId: 2,
+          userKey: null,
+          accepted,
+          signature: accepted === null ? null : 'aa',
+          note: accepted === false ? 'nope' : null,
+          actionedAt: null,
+        },
+      ],
+    },
+  ];
+
+  beforeEach(() => {
+    lookupMock.mockReset();
+    resetReviewVerification();
+    routerMock.previousTab = 'Ready to Sign';
+  });
+
+  test('renders the reviewer section only when the transaction has reviewer lists', async () => {
+    const withLists = await mountTransactionDetails(
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: lists(null),
+      }),
+    );
+    expect(withLists.find('[data-testid="section-reviewers"]').exists()).toBe(true);
+
+    const without = await mountTransactionDetails(
+      makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW, reviewerLists: [] }),
+    );
+    expect(without.find('[data-testid="section-reviewers"]').exists()).toBe(false);
+  });
+
+  test.each([
+    ['awaiting-review', 'alert-pending-review', null],
+    ['rejection', 'alert-review-rejection', false],
+  ])('clicking the %s banner scrolls to the reviewer section', async (_name, testId, accepted) => {
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: lists(accepted),
+      }),
+    );
+    await wrapper.find(`[data-testid="${testId}"]`).trigger('click');
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth' });
+
+    scrollIntoView.mockClear();
+    await wrapper.find(`[data-testid="${testId}"]`).trigger('keydown.enter');
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  describe('review hash consistency', () => {
+    const reviewed = () =>
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: lists(null),
+      });
+
+    test('shows no warning when the hash is consistent', async () => {
+      const wrapper = await mountTransactionDetails(reviewed());
+      expect(wrapper.find('[data-testid="alert-review-hash-mismatch"]').exists()).toBe(false);
+      expect(
+        wrapper.findComponent({ name: 'TransactionDetailsHeader' }).props('reviewBlocked'),
+      ).toBe(false);
+    });
+
+    test('shows a warning and blocks reviewing when the hash does not match', async () => {
+      hashCheckMock.mockResolvedValue('mismatch');
+      const wrapper = await mountTransactionDetails(reviewed());
+
+      expect(wrapper.find('[data-testid="alert-review-hash-mismatch"]').text()).toContain(
+        'inconsistent',
+      );
+      expect(
+        wrapper.findComponent({ name: 'TransactionDetailsHeader' }).props('reviewBlocked'),
+      ).toBe(true);
+    });
+
+    test('shows nothing when there was nothing to compare', async () => {
+      hashCheckMock.mockResolvedValue('unchecked');
+      const wrapper = await mountTransactionDetails(reviewed());
+      expect(wrapper.find('[data-testid="alert-review-hash-mismatch"]').exists()).toBe(false);
+    });
+
+    test('treats a failed check as nothing to compare rather than a mismatch', async () => {
+      hashCheckMock.mockRejectedValue(new Error('bad bytes'));
+      const wrapper = await mountTransactionDetails(reviewed());
+      expect(wrapper.find('[data-testid="alert-review-hash-mismatch"]').exists()).toBe(false);
+    });
+
+    test('clicking the warning scrolls to the reviewer section', async () => {
+      const scrollIntoView = vi.fn();
+      HTMLElement.prototype.scrollIntoView = scrollIntoView;
+      hashCheckMock.mockResolvedValue('mismatch');
+      const wrapper = await mountTransactionDetails(
+        makeOrgTransaction({
+          status: TransactionStatus.WAITING_FOR_SIGNATURES,
+          reviewerLists: lists(true),
+        }),
+      );
+
+      await wrapper.find('[data-testid="alert-review-hash-mismatch"]').trigger('click');
+      await flushPromises();
+
+      expect(wrapper.find('[data-testid="reviewer-list-1"]').exists()).toBe(true);
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth' });
+    });
+
+    test('a slower, older check does not overwrite a newer result', async () => {
+      let resolveFirst: (status: string) => void = () => undefined;
+      hashCheckMock.mockImplementationOnce(
+        () => new Promise<string>(resolve => (resolveFirst = resolve)),
+      );
+      const wrapper = await mountTransactionDetails(reviewed());
+
+      // A second load supersedes the first, still-pending check
+      lookupMock.mockResolvedValue(reviewed());
+      const onAction = vi.mocked(useWebsocketSubscription).mock.calls.at(-1)![1] as (
+        payload?: unknown,
+      ) => Promise<void>;
+      await onAction(undefined);
+      await flushPromises();
+      expect(wrapper.find('[data-testid="alert-review-hash-mismatch"]').exists()).toBe(false);
+
+      // The old check finally reports a mismatch; it must be ignored
+      resolveFirst('mismatch');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="alert-review-hash-mismatch"]').exists()).toBe(false);
+    });
+  });
+});
+
+describe('TransactionDetails.vue blocks review until the hash check has finished', () => {
+  beforeEach(() => {
+    lookupMock.mockReset();
+    computeSignatureKeyMock.mockReset().mockResolvedValue(null);
+    resetReviewVerification();
+    toastManager.reset();
+    routerMock.previousTab = undefined;
+  });
+
+  const reviewBlocked = (wrapper: Awaited<ReturnType<typeof mountTransactionDetails>>) =>
+    wrapper.findComponent({ name: 'TransactionDetailsHeader' }).props('reviewBlocked');
+
+  test('review is blocked while the check is running, then allowed once it is consistent', async () => {
+    let finish: (status: string) => void = () => undefined;
+    hashCheckMock.mockImplementation(() => new Promise<string>(resolve => (finish = resolve)));
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: pendingOtherReviewer,
+      }),
+    );
+    expect(reviewBlocked(wrapper)).toBe(true);
+
+    finish('consistent');
+    await flushPromises();
+    expect(reviewBlocked(wrapper)).toBe(false);
+  });
+
+  test('review stays blocked, with the alert, when the check finds a mismatch', async () => {
+    hashCheckMock.mockResolvedValue('mismatch');
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: pendingOtherReviewer,
+      }),
+    );
+    expect(reviewBlocked(wrapper)).toBe(true);
+    expect(wrapper.find('[data-testid="alert-review-hash-mismatch"]').exists()).toBe(true);
+  });
+
+  test('a transaction with nothing to check is not left blocked', async () => {
+    const wrapper = await mountTransactionDetails(makeOrgTransaction({ reviewerLists: [] }));
+    expect(reviewBlocked(wrapper)).toBe(false);
+  });
+
+  test('a refetch keeps the last result while it re-checks, so the buttons do not flicker', async () => {
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: pendingOtherReviewer,
+      }),
+    );
+    expect(reviewBlocked(wrapper)).toBe(false);
+
+    hashCheckMock.mockImplementation(() => new Promise(() => undefined));
+    lookupMock.mockResolvedValue(
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: pendingOtherReviewer,
+      }),
+    );
+    const onAction = vi.mocked(useWebsocketSubscription).mock.calls.at(-1)![1] as (
+      payload?: unknown,
+    ) => Promise<void>;
+    await onAction();
+    await flushPromises();
+
+    expect(reviewBlocked(wrapper)).toBe(false);
+  });
+});
+
+describe('TransactionDetails.vue status badges, description and older data', () => {
+  beforeEach(() => {
+    lookupMock.mockReset();
+    computeSignatureKeyMock.mockReset().mockResolvedValue(null);
+    resetReviewVerification();
+    toastManager.reset();
+    routerMock.previousTab = undefined;
+    vi.mocked(isLoggedInOrganization).mockReturnValue(true);
+    vi.mocked(getStatusFromCode).mockReturnValue(null);
+  });
+
+  const failedBadge = (wrapper: Awaited<ReturnType<typeof mountTransactionDetails>>) =>
+    wrapper.find('.badge.bg-danger');
+  const manualBadge = (wrapper: Awaited<ReturnType<typeof mountTransactionDetails>>) =>
+    wrapper.find('.badge.bg-info');
+
+  test('shows the description of an organization transaction, trimmed', async () => {
+    const wrapper = await mountTransactionDetails(makeOrgTransaction({ description: '  pay vendors ' }));
+    expect(wrapper.find('[data-testid="p-description-field"]').text()).toBe('pay vendors');
+  });
+
+  test('shows no description section for a blank description', async () => {
+    const wrapper = await mountTransactionDetails(makeOrgTransaction({ description: '   ' }));
+    expect(wrapper.find('[data-testid="p-description-field"]').exists()).toBe(false);
+  });
+
+  test('shows a failed transaction with its status name when the code is known', async () => {
+    vi.mocked(getStatusFromCode).mockReturnValue('INSUFFICIENT_PAYER_BALANCE');
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({ status: TransactionStatus.FAILED, statusCode: 10 }),
+    );
+    expect(failedBadge(wrapper).text()).toBe('INSUFFICIENT_PAYER_BALANCE');
+  });
+
+  test('shows a failed transaction as plain FAILED when the code is unknown', async () => {
+    const wrapper = await mountTransactionDetails(makeOrgTransaction({ status: TransactionStatus.FAILED }));
+    expect(failedBadge(wrapper).text()).toBe('FAILED');
+  });
+
+  test.each([
+    TransactionStatus.NEW,
+    TransactionStatus.WAITING_FOR_SIGNATURES,
+    TransactionStatus.WAITING_FOR_EXECUTION,
+    TransactionStatus.READY_FOR_REVIEW,
+  ])('flags a manual transaction as Manual while it is in progress (%s)', async status => {
+    const wrapper = await mountTransactionDetails(makeOrgTransaction({ status, isManual: true }));
+    expect(manualBadge(wrapper).text()).toBe('Manual');
+  });
+
+  test.each([
+    ['not manual', TransactionStatus.WAITING_FOR_SIGNATURES, false],
+    ['already executed', TransactionStatus.EXECUTED, true],
+    ['canceled', TransactionStatus.CANCELED, true],
+  ])('does not flag a transaction as Manual when it is %s', async (_n, status, isManual) => {
+    const wrapper = await mountTransactionDetails(makeOrgTransaction({ status, isManual }));
+    expect(manualBadge(wrapper).exists()).toBe(false);
+  });
+
+  test('a failed manual transaction shows as failed, not manual', async () => {
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({ status: TransactionStatus.FAILED, isManual: true }),
+    );
+    expect(failedBadge(wrapper).exists()).toBe(true);
+    expect(manualBadge(wrapper).exists()).toBe(false);
+  });
+
+  test('copes with a server that sends no reviewer lists: no reviewer section, no review banners', async () => {
+    routerMock.previousTab = 'Ready to Sign';
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({
+        status: TransactionStatus.READY_FOR_REVIEW,
+        reviewerLists: undefined,
+      }),
+    );
+    expect(wrapper.find('[data-testid="section-reviewers"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="alert-review-rejection"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="alert-pending-review"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="alert-review-hash-mismatch"]').exists()).toBe(false);
+  });
+
+  test('a transaction opened from the local database has no reviewers and shows no review banners', async () => {
+    vi.mocked(isLoggedInOrganization).mockReturnValue(false);
+    vi.mocked(getTransaction).mockResolvedValue({
+      id: 'local-1',
+      body: '0102',
+      description: 'local only',
+      transaction_id: '0.0.1@1.0',
+    } as never);
+
+    const wrapper = mount(TransactionDetails, {
+      global: {
+        provide: { [ToastManager.injectKey]: toastManager },
+        stubs: {
+          TransactionDetailsHeader: true,
+          TransactionDetailsStatusStepper: true,
+          SignatureStatus: true,
+          UsersGroup: true,
+          ExpiringBadge: true,
+          AppLoader: true,
+          DateTimeString: true,
+          TransactionId: true,
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="p-description-field"]').text()).toBe('local only');
+    expect(wrapper.find('[data-testid="section-reviewers"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="alert-review-rejection"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="alert-pending-review"]').exists()).toBe(false);
+    expect(lookupMock).not.toHaveBeenCalled();
   });
 });
