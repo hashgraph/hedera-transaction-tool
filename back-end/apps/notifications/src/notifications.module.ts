@@ -33,6 +33,7 @@ export const config = ConfigModule.forRoot({
     EMAIL_API_USERNAME: Joi.string().optional(),
     EMAIL_API_PASSWORD: Joi.string().optional(),
     SENDER_EMAIL: Joi.string().required(),
+    APP_URL: Joi.string().uri().optional(),
     POSTGRES_HOST: Joi.string().required(),
     POSTGRES_PORT: Joi.number().required(),
     POSTGRES_DATABASE: Joi.string().required(),

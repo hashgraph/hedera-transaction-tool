@@ -309,6 +309,38 @@ describe('EmailService', () => {
       }
     );
 
+    it('should strip a payload-supplied appUrl when APP_URL is not configured', async () => {
+      (service as any).appUrl = undefined;
+      jest.spyOn(service as any, 'sendWithRetry').mockResolvedValue({ messageId: 'test-message' });
+      (generateEmailContent as jest.Mock).mockReturnValue('Content');
+
+      await (service as any)['processMessages']('user@example.com', [
+        { id: 1, type: NotificationType.TRANSACTION_EXPIRED, additionalData: { appUrl: 'https://evil.example' } } as unknown as Notification,
+      ]);
+
+      expect(generateEmailContent).toHaveBeenCalledWith(
+        NotificationType.TRANSACTION_EXPIRED,
+        expect.objectContaining({ additionalData: {} }),
+      );
+    });
+
+    it('should pass the APP_URL to the templates via additionalData when set', async () => {
+      (service as any).appUrl = 'https://www.acmeproduction.com';
+      jest.spyOn(service as any, 'sendWithRetry').mockResolvedValue({ messageId: 'test-message' });
+      (generateEmailContent as jest.Mock).mockReturnValue('Content');
+
+      await (service as any)['processMessages']('user@example.com', [
+        { id: 1, type: NotificationType.TRANSACTION_EXPIRED, additionalData: { network: 'testnet' } } as unknown as Notification,
+      ]);
+
+      expect(generateEmailContent).toHaveBeenCalledWith(
+        NotificationType.TRANSACTION_EXPIRED,
+        expect.objectContaining({
+          additionalData: { network: 'testnet', appUrl: 'https://www.acmeproduction.com' },
+        }),
+      );
+    });
+
     it.each(['toString', 'constructor', 'hasOwnProperty'])(
       'should fall back to the raw value for inherited property name %s instead of returning a function',
       async (type) => {

@@ -114,6 +114,31 @@ export function emailReviewButton(route: string, message?: string): string {
 </table>`;
 }
 
+/* Heading naming the deployment (from APP_URL) so recipients subscribed to
+ * several backends can tell which one an email is about. Empty when unset. */
+export function emailBackendHeading(appUrl: unknown): string {
+  if (typeof appUrl !== "string") return "";
+
+  // Parse rather than regex-strip: only http(s) is accepted, and only host + path
+  // are shown, so credentials, query strings and odd schemes can never appear.
+  let url: URL;
+  try {
+    url = new URL(appUrl.trim());
+  } catch {
+    return "";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+  const label = url.host + url.pathname.replace(/\/+$/, "");
+  if (!label) return "";
+
+  // Wrap each dot in a span so mail clients' auto-linkers don't turn the
+  // domain into a hyperlink. Visible text and copy/paste are unchanged.
+  const unlinkable = escapeHtml(label).replace(/\./g, "<span>.</span>");
+
+  return `
+<h2 style="margin:0 0 20px;font-size:18px;font-weight:700;line-height:26px;color:#9944ff;letter-spacing:0.2px;">${unlinkable}</h2>`;
+}
+
 export function emailWarning(message: string): string {
   return `
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:48px;">
