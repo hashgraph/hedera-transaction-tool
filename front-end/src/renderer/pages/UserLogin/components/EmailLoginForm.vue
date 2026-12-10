@@ -4,6 +4,7 @@ import type { GLOBAL_MODAL_LOADER_TYPE } from '@renderer/providers';
 import { computed, inject, onMounted, reactive, ref, watch } from 'vue';
 
 import useUserStore from '@renderer/stores/storeUser';
+import useAccountSetup from '@renderer/stores/storeAccountSetup';
 
 import { useRouter } from 'vue-router';
 import useRecoveryPhraseHashMigrate from '@renderer/composables/useRecoveryPhraseHashMigrate';
@@ -42,6 +43,7 @@ const emit = defineEmits<{
 
 /* Stores */
 const user = useUserStore();
+const accountSetup = useAccountSetup();
 
 /* Composables */
 const router = useRouter();
@@ -153,7 +155,9 @@ const handleOnFormSubmit = async () => {
         await user.refetchOrganizations();
         await setupStores();
 
-        if (user.secretHashes.length === 0) {
+        // Honors the skipped-setup claim; without it a user who skipped key setup is
+        // routed to account setup (which moves on) and never gets their last org restored.
+        if (user.secretHashes.length === 0 && (await accountSetup.shouldShowAccountSetup())) {
           await router.push({ name: 'accountSetup' });
           return;
         }
