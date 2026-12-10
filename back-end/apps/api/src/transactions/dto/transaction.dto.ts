@@ -65,6 +65,13 @@ export class TransactionDto {
   @Expose()
   description!: string;
 
+  /**
+   * Hash of the transaction as stored when it was created ("0x" + hex). Reviewers sign it as part
+   * of their review attestation, so clients use it to build and verify that message.
+   */
+  @Expose()
+  transactionHash!: string;
+
   @Transform(({ obj }) => obj.transactionBytes.toString('hex'))
   @Expose()
   transactionBytes!: Buffer;
