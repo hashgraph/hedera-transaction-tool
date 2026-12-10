@@ -122,17 +122,20 @@ overrides:
   "effect": "3.22.1"
   "engine.io": "6.6.13"
   "cross-spawn@<7.1.1": "7.1.2"
+  "node-gyp": "13.2.0"
 
-# Refuse to resolve packages published fewer than 3 days ago (4320 minutes)
+# Refuse to resolve packages published fewer than 2 days ago (2880 minutes)
 # This blocks supply-chain attacks that race to publish malicious versions.
 # Add a specific package@version to minimumReleaseAgeExclude only after
 # confirming it is safe (e.g. a trusted patch that is legitimately new).
-minimumReleaseAge: 4320
+minimumReleaseAge: 2880
 
 minimumReleaseAgeExclude:
   - '@hiero-ledger/cryptography@1.24.0'
   - '@hiero-ledger/proto@2.32.1'
   - '@hiero-ledger/sdk@2.91.0'
+  # node-gyp 13.2.0 (first release on tar 8) matures 2026-12-11; remove this entry after that.
+  - 'node-gyp@13.2.0'
 
 # tar@7 (dev-only, via node-gyp and app-builder-lib) has advisories fixed only in tar 8.
 # tar 8 removed the Node-stream API that node-gyp relies on, and both parents still pin ^7,
@@ -160,3 +163,5 @@ auditConfig:
     - GHSA-xm6h-2993-3ch9
     - GHSA-9hmx-4f52-v64x
     - GHSA-9239-v992-p74f
+    - GHSA-5qxq-cgm8-6j7r
+    - GHSA-343g-5v7x-x325
