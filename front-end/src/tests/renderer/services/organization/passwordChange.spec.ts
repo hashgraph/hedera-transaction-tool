@@ -121,7 +121,7 @@ describe('changeOrganizationPassword', () => {
       'user-1',
       undefined,
       'enc:new-pass',
-      '',
+      null,
       undefined,
       true,
     );
@@ -149,7 +149,7 @@ describe('changeOrganizationPassword', () => {
       'user-1',
       undefined,
       'enc:new-pass',
-      '',
+      null,
       undefined,
       true,
     );

@@ -286,7 +286,8 @@ export const updateOrganizationCredentials = async (
       data: {
         email: email || credentials.email,
         password: password ?? credentials.password,
-        jwtToken: jwtToken ?? credentials.jwtToken,
+        // null clears the stored token, undefined leaves it unchanged
+        jwtToken: jwtToken === undefined ? credentials.jwtToken : jwtToken,
       },
     });
 

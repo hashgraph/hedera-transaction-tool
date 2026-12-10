@@ -41,15 +41,14 @@ export const changeOrganizationPassword = async (params: {
   } catch (error) {
     // Signing in or encrypting the new token failed. The backend already has the new password,
     // so store it anyway so a later reconnect uses the
-    // correct one, and clear the stored token, which the rotation just invalidated (an empty
-    // string clears it, whereas null/undefined leave it unchanged). Surface the original error
+    // correct one, and clear the stored token, which the rotation just invalidated. Surface the original error
     // rather than any failure of this fallback.
     await updateOrganizationCredentials(
       organizationId,
       userId,
       undefined,
       encryptedNewPassword,
-      '',
+      null,
       undefined,
       true,
     ).catch(() => undefined);
