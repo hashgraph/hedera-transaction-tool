@@ -16,8 +16,16 @@ import usePersonalPassword from '@renderer/composables/usePersonalPassword';
 import { decryptPrivateKey } from '@renderer/services/keyPairService';
 import {
   addObservers,
+  getTransactionById,
   submitTransaction,
+  submitTransactionReview,
 } from '@renderer/services/organization';
+import {
+  getPendingMemberships,
+  resolveAvailableReviewKeys,
+  signReviewAttestations,
+} from '@renderer/services/reviewerReviewService';
+import { computeTransactionHash } from '@renderer/utils/sdk';
 import { ErrorCodes, FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 
 import {
@@ -129,6 +137,9 @@ async function handle(req: Processable) {
           // With the reviewer feature on, observers were sent in the create request itself.
           FEATURE_REVIEWER_ENABLED ? Promise.resolve() : uploadObservers(id),
           draft.deleteIfNotTemplate(),
+          FEATURE_REVIEWER_ENABLED
+            ? reviewAsCreator(id, req.transactionBytes)
+            : Promise.resolve(),
         ]);
 
         results.forEach(result => {
@@ -205,6 +216,39 @@ async function submit(publicKey: string, signature: string) {
     FEATURE_REVIEWER_ENABLED ? (props.adHocReviewers ?? undefined) : undefined,
     FEATURE_REVIEWER_ENABLED ? props.observers.map(userId => ({ userId })) : undefined,
   );
+}
+
+/* If the creator is also a reviewer (e.g. auto-assigned), accepts on their behalf right after
+ * create. The attestation covers the server-assigned id, so it can only be signed once create
+ * returns. The password is still cached from signing, so there is no second prompt. */
+async function reviewAsCreator(id: number, sentBytes: Uint8Array) {
+  assertUserLoggedIn(user.personal);
+  assertIsLoggedInOrganization(user.selectedOrganization);
+  const created = await getTransactionById(user.selectedOrganization.serverUrl, id);
+  const pending = getPendingMemberships(created, user.selectedOrganization.userId);
+  if (pending.length === 0) return;
+
+  const available = resolveAvailableReviewKeys(pending, user.keyPairs);
+  if (available.length === 0) return;
+
+  // Only attest to the transaction we sent, not whatever the server now reports
+  const localHash = await computeTransactionHash(sentBytes);
+  if (localHash !== created.transactionHash) {
+    throw new Error('Skipped your review: the transaction hash returned by the server differs');
+  }
+
+  const password = await getPasswordAsync();
+  if (password === false) return;
+
+  const signatures = await signReviewAttestations(
+    created,
+    true,
+    null,
+    available,
+    user.personal.id,
+    password,
+  );
+  await submitTransactionReview(user.selectedOrganization.serverUrl, id, true, null, signatures);
 }
 
 async function uploadObservers(id: number) {

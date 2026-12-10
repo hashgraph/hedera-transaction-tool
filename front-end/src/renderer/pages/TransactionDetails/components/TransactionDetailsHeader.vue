@@ -16,6 +16,10 @@ import useContactsStore from '@renderer/stores/storeContacts';
 import useNextTransactionV2 from '@renderer/stores/storeNextTransactionV2.ts';
 
 import { getUserShouldApprove } from '@renderer/services/organization';
+import {
+  getPendingMemberships,
+  resolveAvailableReviewKeys,
+} from '@renderer/services/reviewerReviewService';
 
 import {
   assertIsLoggedInOrganization,
@@ -27,6 +31,8 @@ import {
   snapshotTransaction,
   usersPublicRequiredToSign,
 } from '@renderer/utils';
+
+import useCreateTooltip from '@renderer/composables/useCreateTooltip';
 
 import AppButton from '@renderer/components/ui/AppButton.vue';
 import CreatorSignatureConfirmModal from '@renderer/components/CreatorSignatureConfirmModal.vue';
@@ -48,6 +54,7 @@ import ScheduleTransactionController from '@renderer/pages/TransactionDetails/Sc
 import RemindSignersController from '@renderer/pages/TransactionDetails/RemindSignersController.vue';
 import SignTransactionController from '@renderer/pages/TransactionDetails/SignTransactionController.vue';
 import ApproveTransactionController from '@renderer/pages/TransactionDetails/ApproveTransactionController.vue';
+import ReviewTransactionController from '@renderer/pages/TransactionDetails/ReviewTransactionController.vue';
 import ExportTransactionToV2Controller from '@renderer/pages/TransactionDetails/ExportTransactionToV2Controller.vue';
 import ExportTransactionToV1Controller from '@renderer/pages/TransactionDetails/ExportTransactionToV1Controller.vue';
 
@@ -95,6 +102,9 @@ const props = defineProps<{
   localTransaction: Transaction | null;
   sdkTransaction: SDKTransaction | null;
   onAction: () => Promise<void>;
+  // The review data is inconsistent, unverifiable, or not yet checked (the page explains the
+  // first two), so Accept and Reject are disabled
+  reviewBlocked?: boolean;
 }>();
 
 /* Stores */
@@ -127,6 +137,10 @@ const signCreatorSignatureStatus = ref<CreatorSignatureStatus>('verified');
 const goNextAfterSign = ref(false);
 const approveStarted = ref(false);
 const isApproved = ref(false);
+const reviewStarted = ref(false);
+const reviewButtonsRef = ref<HTMLElement | null>(null);
+useCreateTooltip(reviewButtonsRef);
+const isReviewAccepted = ref(false);
 const exportToV2Started = ref(false);
 const exportToV1Started = ref(false);
 const cancelStarted = ref(false);
@@ -137,6 +151,28 @@ const remindSignersStarted = ref(false);
 /* Computed */
 const txType = computed(() => {
   return props.sdkTransaction ? getTransactionType(props.sdkTransaction) : null;
+});
+
+const NO_REVIEW_KEY_MESSAGE =
+  'None of the keys assigned to you for this review are available on this device. Restore or import one in Settings > Keys to review.';
+
+// While the user has a pending review, Accept and Reject are always shown together, outside the
+// primary-button/dropdown logic. Blocked: none of the needed keys are on this device.
+const reviewState = computed(() => {
+  const transaction = props.organizationTransaction;
+  if (
+    !FEATURE_REVIEWER_ENABLED ||
+    !transaction ||
+    transaction.status !== TransactionStatus.READY_FOR_REVIEW ||
+    !isLoggedInOrganization(user.selectedOrganization)
+  ) {
+    return { active: false, blocked: false };
+  }
+  const pending = getPendingMemberships(transaction, user.selectedOrganization.userId);
+  return {
+    active: pending.length > 0,
+    blocked: pending.length > 0 && resolveAvailableReviewKeys(pending, user.keyPairs).length === 0,
+  };
 });
 
 const dropDownItems = computed(() =>
@@ -195,6 +231,11 @@ const handleAction = async (value: ActionButton) => {
       remindSignersStarted.value = true;
       break;
   }
+};
+
+const handleReview = (accepted: boolean) => {
+  isReviewAccepted.value = accepted;
+  reviewStarted.value = true;
 };
 
 const handleSubmit = async (e: Event) => {
@@ -327,6 +368,42 @@ const computeVisibleButtons = (
 
       <div class="flex-centered gap-4">
         <NextTransactionCursor />
+        <!-- A disabled button gets no pointer events, so the tooltip hangs off this wrapper -->
+        <div
+          v-if="reviewState.active"
+          ref="reviewButtonsRef"
+          class="d-flex gap-4"
+          :data-bs-toggle="reviewState.blocked ? 'tooltip' : null"
+          :data-bs-title="reviewState.blocked ? NO_REVIEW_KEY_MESSAGE : null"
+          data-bs-trigger="hover"
+          data-bs-placement="bottom"
+          data-testid="div-review-buttons"
+        >
+          <AppButton
+            color="secondary"
+            data-testid="button-reject-review"
+            :disabled="isRefreshing || reviewState.blocked || reviewBlocked"
+            class="extra-width"
+            :style="reviewState.blocked ? 'pointer-events: none' : undefined"
+            type="button"
+            log-label="review-reject"
+            :log-metadata="{ transactionId: props.organizationTransaction?.id }"
+            @click="handleReview(false)"
+            >Reject
+          </AppButton>
+          <AppButton
+            color="primary"
+            data-testid="button-accept-review"
+            :disabled="isRefreshing || reviewState.blocked || reviewBlocked"
+            class="extra-width"
+            :style="reviewState.blocked ? 'pointer-events: none' : undefined"
+            type="button"
+            log-label="review-accept"
+            :log-metadata="{ transactionId: props.organizationTransaction?.id }"
+            @click="handleReview(true)"
+            >Accept
+          </AppButton>
+        </div>
         <div v-if="visibleButtons.length > 0">
           <SplitSignButtonDropdown
             :action-text="sign"
@@ -388,6 +465,12 @@ const computeVisibleButtons = (
     :approved="isApproved"
     :callback="props.onAction"
     :sdk-transaction="props.sdkTransaction"
+    :transaction="props.organizationTransaction"
+  />
+  <ReviewTransactionController
+    v-model:activate="reviewStarted"
+    :accepted="isReviewAccepted"
+    :callback="props.onAction"
     :transaction="props.organizationTransaction"
   />
   <ExportTransactionToV2Controller

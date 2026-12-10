@@ -480,6 +480,26 @@ describe('storeNotifications', () => {
       expect(store.notificationsPreferences[NotificationType.TRANSACTION_EXPIRED]).toBe(false);
     });
 
+    test('reviewer rejection email is off by default', async () => {
+      const store = await createStore();
+      expect(store.notificationsPreferences[NotificationType.TRANSACTION_REVIEWER_REJECTION]).toBe(
+        false,
+      );
+    });
+
+    test('reviewer rejection email follows the server value', async () => {
+      mocks.getUserNotificationPreferences.mockResolvedValue([
+        { type: NotificationType.TRANSACTION_REVIEWER_REJECTION, email: true, inApp: true },
+      ]);
+
+      const store = useNotificationsStore();
+      await flush();
+
+      expect(store.notificationsPreferences[NotificationType.TRANSACTION_REVIEWER_REJECTION]).toBe(
+        true,
+      );
+    });
+
     test('updatePreferences throws without a logged-in organization', async () => {
       const store = await createStore();
       mocks.userStore.selectedOrganization = null;

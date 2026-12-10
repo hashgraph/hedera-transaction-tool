@@ -6,7 +6,7 @@ import { computed } from 'vue';
 import useContactsStore from '@renderer/stores/storeContacts';
 import useUserStore from '@renderer/stores/storeUser';
 
-import { isLoggedInOrganization } from '@renderer/utils';
+import { getOrganizationUserId } from '@renderer/utils';
 
 import AppButton from '@renderer/components/ui/AppButton.vue';
 import AppSelect from '@renderer/components/ui/AppSelect.vue';
@@ -33,9 +33,7 @@ const user = useUserStore();
 const contacts = useContactsStore();
 
 /* Computed */
-const creatorUserId = computed(() =>
-  isLoggedInOrganization(user.selectedOrganization) ? user.selectedOrganization.userId : null,
-);
+const creatorUserId = computed(() => getOrganizationUserId(user.selectedOrganization));
 
 const alreadyAdded = computed(() => adHocMembers.value.map(m => m.userId));
 

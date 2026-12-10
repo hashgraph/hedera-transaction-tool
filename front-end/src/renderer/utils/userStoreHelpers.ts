@@ -102,6 +102,10 @@ export function assertIsLoggedInOrganization(
   if (!isLoggedInOrganization(organization)) throw Error('User is not logged in an organization');
 }
 
+// The current user's id in the selected organization, or null when there isn't one to read it from
+export const getOrganizationUserId = (organization: ConnectedOrganization | null): number | null =>
+  organization && 'userId' in organization ? organization.userId : null;
+
 export const isLoggedInOrganization = (
   organization: ConnectedOrganization | null,
 ): organization is Organization & LoggedInOrganization => {
