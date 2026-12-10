@@ -6,6 +6,9 @@ import { getOrganizations } from '@renderer/services/organizationsService';
 import { getStoredClaim, add, update, remove } from '@renderer/services/claimService';
 
 import { isUserLoggedIn, safeAwait } from '@renderer/utils';
+import { createLogger } from '@renderer/utils/logger';
+
+const logger = createLogger('renderer.composable.defaultOrganization');
 
 export default function useDefaultOrganization() {
   /* Stores */
@@ -58,6 +61,7 @@ export default function useDefaultOrganization() {
   const select = async () => {
     if (isUserLoggedIn(user.personal)) {
       const organizationId = await getSelected();
+      logger.info('Restoring default organization', { organizationId: organizationId ?? null });
 
       if (organizationId) {
         const organizations = await getOrganizations();
@@ -65,6 +69,12 @@ export default function useDefaultOrganization() {
 
         if (organization) {
           await user.selectOrganization(organization);
+          logger.info('Default organization selection finished', {
+            organizationId,
+            selectedOrganizationId: user.selectedOrganization?.id ?? null,
+          });
+        } else {
+          logger.warn('Stored organization not found among organizations', { organizationId });
         }
       }
     }
