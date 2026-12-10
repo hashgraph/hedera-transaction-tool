@@ -21,10 +21,30 @@ import {
 
 const logger = createLogger('renderer.organization.reconnect');
 
-export async function reconnectOrganization(serverUrl: string): Promise<{
+type ReconnectResult = {
   success: boolean;
   requiresUpdate?: boolean;
-}> {
+};
+
+const inFlightReconnects = new Map<string, Promise<ReconnectResult>>();
+
+/**
+ * Single-flight per server: concurrent callers (e.g. several requests that all
+ * hit an expired token at once) share one reconnect, and therefore one
+ * POST /auth/login, instead of each logging in and tripping the login throttle.
+ */
+export function reconnectOrganization(serverUrl: string): Promise<ReconnectResult> {
+  const existing = inFlightReconnects.get(serverUrl);
+  if (existing) return existing;
+
+  const promise = performReconnect(serverUrl).finally(() => {
+    inFlightReconnects.delete(serverUrl);
+  });
+  inFlightReconnects.set(serverUrl, promise);
+  return promise;
+}
+
+async function performReconnect(serverUrl: string): Promise<ReconnectResult> {
   const userStore = useUserStore();
   const ws = useWebsocketConnection();
   const orgConnection = useOrganizationConnection();

@@ -45,7 +45,8 @@ vi.mock('@renderer/stores/storeUser', () => ({
     organizations: mockOrgs,
     personal: mockPersonal,
     getJwtToken: getAuthTokenMock,
-    refetchUserState: refetchUserStateMock
+    refetchUserState: refetchUserStateMock,
+    refetchOrganizationTokens: vi.fn(),
   }),
 }));
 
@@ -86,6 +87,35 @@ describe('reconnectOrganization', () => {
     mockPersonal = { isLoggedIn: false };
     localStorage.clear();
     vi.resetModules();
+  });
+
+  test('concurrent reconnects share one login (single-flight)', async () => {
+    mockOrgs.push({ id: '1', serverUrl: 'https://org', nickname: 'Org' });
+    mockPersonal = { isLoggedIn: true, id: 'u1', password: 'pw' };
+    getAuthTokenMock.mockReturnValue(null as unknown as string);
+    getOrganizationCredentialsMock.mockResolvedValue({ email: 'a@b.c', password: 'x' });
+    loginMock.mockResolvedValue({ jwtToken: 'jwt' });
+    const { reconnectOrganization } = await import('@renderer/services/organization/reconnect');
+    const state = await import('@renderer/stores/versionState');
+    performVersionCheckMock.mockImplementation(async (url: string) => {
+      state.setVersionDataForOrg(url, {
+        latestSupportedVersion: '1.0.0',
+        minimumSupportedVersion: '0.9.0',
+        updateUrl: null,
+      });
+    });
+
+    const results = await Promise.all([
+      reconnectOrganization('https://org'),
+      reconnectOrganization('https://org'),
+      reconnectOrganization('https://org'),
+    ]);
+
+    expect(results.every(r => r.success)).toBe(true);
+    expect(loginMock).toHaveBeenCalledTimes(1);
+
+    await reconnectOrganization('https://org');
+    expect(loginMock).toHaveBeenCalledTimes(2);
   });
 
   test('returns success when version check passes and connects websocket', async () => {
