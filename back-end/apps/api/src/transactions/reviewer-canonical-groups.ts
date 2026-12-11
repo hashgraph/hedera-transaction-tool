@@ -1,7 +1,4 @@
-// Pure helpers: no NestJS, TypeORM or DTO imports, so they can move to a package shared with
-// the front-end later. The only platform dependency is node's createHash (swap for a sync
-// SHA-256 if this ever runs in a browser).
-import { createHash } from 'crypto';
+// Pure helpers: no NestJS, TypeORM or DTO imports.
 
 export interface ReviewerMemberLike {
   userId: number;
@@ -26,8 +23,7 @@ export interface CanonicalReviewerGroup {
 
 /**
  * Canonical, client-facing view of the auto-matched reviewer groups: groups ordered by
- * id, members ordered by userId then userKeyId. The digest below is computed from this
- * view only.
+ * id, members ordered by userId then userKeyId.
  */
 export function toCanonicalGroups(groups: ReviewerGroupLike[]): CanonicalReviewerGroup[] {
   return [...groups]
@@ -41,20 +37,4 @@ export function toCanonicalGroups(groups: ReviewerGroupLike[]): CanonicalReviewe
         .map(m => ({ userId: m.userId, userKeyId: m.userKeyId }))
         .sort((a, b) => a.userId - b.userId || a.userKeyId - b.userKeyId),
     }));
-}
-
-/**
- * Digest of what create would snapshot: group id, name, description, threshold and
- * members. Anything that changes the resulting reviewer lists changes the digest.
- * Ad-hoc reviewers are deliberately not part of it.
- */
-export function computeReviewerDigest(groups: CanonicalReviewerGroup[]): string {
-  const payload = groups.map(g => [
-    g.id,
-    g.name,
-    g.description,
-    g.threshold,
-    g.members.map(m => [m.userId, m.userKeyId]),
-  ]);
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }

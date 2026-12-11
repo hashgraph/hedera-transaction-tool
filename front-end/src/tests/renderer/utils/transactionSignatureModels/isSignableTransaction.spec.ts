@@ -36,6 +36,7 @@ const USER_PUBLIC_KEY = 'abc123';
 
 const buildTransaction = (status: TransactionStatus): ITransaction => ({
   id: 1,
+  transactionHash: '0xhash',
   name: 'Test Transaction',
   transactionId: '0.0.1234@1234567890.000000000',
   type: BackEndTransactionType.ACCOUNT_CREATE,

@@ -10,5 +10,6 @@ export * from './versionCheck';
 export * from './disconnect';
 export * from './reconnect';
 export * from './reviewerGroups';
+export * from './reviewerPreview';
 export * from './reviewerRules';
 export * from './apiKeys';

@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { getMessageFromIPCError } from '@renderer/utils';
 
 import { getTransactionType } from '../utils/sdk/transactions';
+import { serializeDraftReviewerData } from './transactionDraftsService';
 
 /* Transaction Groups Service */
 
@@ -66,6 +67,7 @@ export const addGroupWithDrafts = async (
         description: item.description,
         details: details || null,
         submitManually: item.isManual ?? false,
+        ...serializeDraftReviewerData(item),
       };
       const draft = await window.electronAPI.local.transactionDrafts.addDraft(transactionDraft);
       const groupItem: Prisma.GroupItemUncheckedCreateInput = {
@@ -141,6 +143,7 @@ export async function updateGroup(
       transactionBytes: item.transactionBytes.toString(),
       type: getTransactionType(item.transactionBytes),
       submitManually: item.isManual ?? false,
+      ...serializeDraftReviewerData(item),
     }));
 
     await window.electronAPI.local.transactionGroups.updateGroupWithItems(id, group, drafts);

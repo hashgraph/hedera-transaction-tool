@@ -39,6 +39,8 @@ const useNotificationsStore = defineStore('notifications', () => {
     [NotificationType.TRANSACTION_CANCELLED]: true,
     [NotificationType.TRANSACTION_EXPIRED]: true,
     [NotificationType.TRANSACTION_EXECUTED]: true,
+    // Off by default, matching the back-end default for this type
+    [NotificationType.TRANSACTION_REVIEWER_REJECTION]: false,
   });
   const notifications = ref<{ [serverUrl: string]: INotificationReceiver[] }>({});
 

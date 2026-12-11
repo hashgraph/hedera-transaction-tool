@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { NotificationType } from '@shared/interfaces';
+import { FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 
 import useNotificationsStore from '@renderer/stores/storeNotifications';
 
@@ -172,6 +173,35 @@ const handlePreferenceChange = (type: NotificationType, email: boolean) => {
           </div>
           <p class="text-small text-secondary mt-1">
             The transaction has expired and can no longer be executed.
+          </p>
+        </div>
+
+        <!-- Reviewer rejection -->
+        <div v-if="FEATURE_REVIEWER_ENABLED" class="mt-4">
+          <div class="d-flex justify-content-between align-items-center">
+            <div class="me-3">
+              <div class="fs-6">Reviewer rejection</div>
+            </div>
+            <div class="notification-toggle">
+              <AppSwitch
+                :checked="
+                  notifications.notificationsPreferences[
+                    NotificationType.TRANSACTION_REVIEWER_REJECTION
+                  ]
+                "
+                @update:checked="
+                  handlePreferenceChange(
+                    NotificationType.TRANSACTION_REVIEWER_REJECTION,
+                    $event
+                  )
+                "
+                name="reviewer-rejection"
+                aria-label="Email me when a reviewer rejects a transaction"
+              />
+            </div>
+          </div>
+          <p class="text-small text-secondary mt-1">
+            A reviewer rejected a transaction you created or are involved in.
           </p>
         </div>
 

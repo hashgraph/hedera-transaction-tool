@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   loadedDraftTransaction: null as TransferTransaction | null,
   loadedDraftDescription: '',
   loadedDraftSubmitManually: undefined as boolean | undefined,
+  loadedDraftObservers: undefined as number[] | undefined,
+  loadedDraftAdHoc: undefined as any,
   fetchedIsManual: undefined as boolean | undefined,
   addDraft: vi.fn(),
   updateDraft: vi.fn(),
@@ -41,7 +43,8 @@ vi.mock('@renderer/stores/storeUser', () => ({
     personal: { id: 'user-1', isLoggedIn: true },
   }),
 }));
-vi.mock('@renderer/services/transactionDraftsService', () => ({
+vi.mock('@renderer/services/transactionDraftsService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@renderer/services/transactionDraftsService')>()),
   addDraft: mocks.addDraft,
   updateDraft: mocks.updateDraft,
 }));
@@ -122,6 +125,8 @@ vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseDraftLoad.v
           tx: TransferTransaction,
           description: string,
           submitManually?: boolean,
+          observers?: number[],
+          adHocReviewers?: unknown,
         ) => void;
       },
     ) {
@@ -131,11 +136,17 @@ vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseDraftLoad.v
           mocks.loadedDraftTransaction,
           mocks.loadedDraftDescription,
           mocks.loadedDraftSubmitManually,
+          mocks.loadedDraftObservers,
+          mocks.loadedDraftAdHoc,
         );
       }
     },
     template: '<div></div>',
   },
+}));
+// The reviewer section has its own spec; stubbed so this file needs no Pinia.
+vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseReviewerPreview.vue', () => ({
+  default: { name: 'BaseReviewerPreview', template: '<div></div>' },
 }));
 vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseGroupHandler.vue', () => ({
   default: {
@@ -147,8 +158,8 @@ vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseGroupHandle
   },
 }));
 vi.mock(
-  '@renderer/components/Transaction/Create/BaseTransaction/BaseApproversObserverData.vue',
-  () => ({ default: { name: 'BaseApproversObserverData', template: '<div></div>' } }),
+  '@renderer/components/Transaction/Create/BaseTransaction/BaseObserverData.vue',
+  () => ({ default: { name: 'BaseObserverData', template: '<div></div>' } }),
 );
 vi.mock('@renderer/components/Transaction/Create/BaseTransaction/BaseTransactionModal.vue', () => ({
   default: {
@@ -330,6 +341,8 @@ describe('BaseTransaction.vue – submit manually in drafts', () => {
     mocks.loadedDraftTransaction = null;
     mocks.loadedDraftDescription = '';
     mocks.loadedDraftSubmitManually = undefined;
+    mocks.loadedDraftObservers = undefined;
+    mocks.loadedDraftAdHoc = undefined;
     mocks.fetchedIsManual = undefined;
     mocks.infoControlsDescription = null;
     mocks.infoControlsDelayMs = 0;
@@ -399,6 +412,24 @@ describe('BaseTransaction.vue – submit manually in drafts', () => {
 
   const dataChanged = (wrapper: ReturnType<typeof mountBase>) =>
     wrapper.findComponent({ name: 'BaseTransactionModal' }).props('hasDataChanged');
+
+  test('restores a draft\'s observers and ad-hoc reviewers and saves them back, clean until changed', async () => {
+    const adHoc = { members: [{ userId: 4 }], threshold: 1 };
+    mocks.loadedDraftTransaction = createTransferTransaction(new Date(), 'memo');
+    mocks.loadedDraftObservers = [2, 3];
+    mocks.loadedDraftAdHoc = adHoc;
+    mockRouteQuery = { draftId: 'draft-1' };
+    const wrapper = mountBase();
+    await flushPromises();
+    expect(dataChanged(wrapper)).toBe(false);
+
+    await (headerControls(wrapper).props('saveDraft') as () => Promise<void>)();
+
+    expect(mocks.updateDraft.mock.calls[0][1]).toMatchObject({
+      observers: '[2,3]',
+      adHocReviewers: JSON.stringify(adHoc),
+    });
+  });
 
   test('treats a checkbox-only edit as an unsaved change and reverting it as clean', async () => {
     mocks.loadedDraftTransaction = createTransferTransaction(new Date(), 'memo');

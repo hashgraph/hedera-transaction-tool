@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { freeze } from '@renderer/services/transactionService';
-import type { TransactionApproverDto } from '@shared/interfaces/organization/approvers';
+import type { IAdHocReviewers } from '@shared/interfaces';
 import { TransactionRequest, type Handler, type Processable } from '..';
 
 import { computed, ref } from 'vue';
@@ -14,8 +14,19 @@ import useDraft from '@renderer/composables/useDraft';
 import usePersonalPassword from '@renderer/composables/usePersonalPassword';
 
 import { decryptPrivateKey } from '@renderer/services/keyPairService';
-import { addApprovers, addObservers, submitTransaction } from '@renderer/services/organization';
-import { ErrorCodes } from '@shared/constants';
+import {
+  addObservers,
+  getTransactionById,
+  submitTransaction,
+  submitTransactionReview,
+} from '@renderer/services/organization';
+import {
+  getPendingMemberships,
+  resolveAvailableReviewKeys,
+  signReviewAttestations,
+} from '@renderer/services/reviewerReviewService';
+import { computeTransactionHash } from '@renderer/utils/sdk';
+import { ErrorCodes, FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 
 import {
   assertIsLoggedInOrganization,
@@ -28,7 +39,8 @@ import {
 /* Props */
 const props = defineProps<{
   observers: number[];
-  approvers: TransactionApproverDto[];
+  // Sent with create. Only set when the reviewer feature is on (see BaseTransaction).
+  adHocReviewers?: IAdHocReviewers | null;
 }>();
 
 /* Emits */
@@ -122,9 +134,12 @@ async function handle(req: Processable) {
         const { id, transactionBytes } = await submit(publicKey, signature);
 
         const results = await Promise.allSettled([
-          upload('observers', id),
-          upload('approvers', id),
+          // With the reviewer feature on, observers were sent in the create request itself.
+          FEATURE_REVIEWER_ENABLED ? Promise.resolve() : uploadObservers(id),
           draft.deleteIfNotTemplate(),
+          FEATURE_REVIEWER_ENABLED
+            ? reviewAsCreator(id, req.transactionBytes)
+            : Promise.resolve(),
         ]);
 
         results.forEach(result => {
@@ -147,6 +162,7 @@ async function handle(req: Processable) {
           error instanceof RequestError &&
           error.code === ErrorCodes.TEX;
         if (canRetry) continue;
+
         emit('transaction:submit:fail', error);
         throw error;
       }
@@ -197,23 +213,52 @@ async function submit(publicKey: string, signature: string) {
     user.selectedOrganization.userKeys.find(k => k.publicKey === publicKey)?.id || -1,
     request.value.submitManually,
     request.value.reminderMillisecondsBefore,
+    FEATURE_REVIEWER_ENABLED ? (props.adHocReviewers ?? undefined) : undefined,
+    FEATURE_REVIEWER_ENABLED ? props.observers.map(userId => ({ userId })) : undefined,
   );
 }
 
-async function upload(type: 'observers' | 'approvers', id: number) {
+/* If the creator is also a reviewer (e.g. auto-assigned), accepts on their behalf right after
+ * create. The attestation covers the server-assigned id, so it can only be signed once create
+ * returns. The password is still cached from signing, so there is no second prompt. */
+async function reviewAsCreator(id: number, sentBytes: Uint8Array) {
+  assertUserLoggedIn(user.personal);
+  assertIsLoggedInOrganization(user.selectedOrganization);
+  const created = await getTransactionById(user.selectedOrganization.serverUrl, id);
+  const pending = getPendingMemberships(created, user.selectedOrganization.userId);
+  if (pending.length === 0) return;
+
+  const available = resolveAvailableReviewKeys(pending, user.keyPairs);
+  if (available.length === 0) return;
+
+  // Only attest to the transaction we sent, not whatever the server now reports
+  const localHash = await computeTransactionHash(sentBytes);
+  if (localHash !== created.transactionHash) {
+    throw new Error('Skipped your review: the transaction hash returned by the server differs');
+  }
+
+  const password = await getPasswordAsync();
+  if (password === false) return;
+
+  const signatures = await signReviewAttestations(
+    created,
+    true,
+    null,
+    available,
+    user.personal.id,
+    password,
+  );
+  await submitTransactionReview(user.selectedOrganization.serverUrl, id, true, null, signatures);
+}
+
+async function uploadObservers(id: number) {
   if (!request.value) throw new Error('Request is required to sign');
 
-  const entities = type === 'observers' ? props.observers : props.approvers;
-
-  if (!entities || entities.length === 0) return;
+  if (!props.observers || props.observers.length === 0) return;
 
   assertIsLoggedInOrganization(user.selectedOrganization);
 
-  if (type === 'observers') {
-    await addObservers(user.selectedOrganization.serverUrl, id, props.observers);
-  } else {
-    await addApprovers(user.selectedOrganization.serverUrl, id, props.approvers);
-  }
+  await addObservers(user.selectedOrganization.serverUrl, id, props.observers);
 }
 
 /* Expose */

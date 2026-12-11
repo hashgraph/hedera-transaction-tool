@@ -91,6 +91,8 @@ export interface ITransaction {
   transactionId: string;
   type: BackEndTransactionType;
   description: string;
+  /** Hash stored when the transaction was created ("0x" + hex); reviewers sign it in their attestation. */
+  transactionHash: string;
   transactionBytes: string;
   /** Bytes as created, before any signatures; `signature` is made over these. Not sent by older servers. */
   unsignedTransactionBytes?: string;

@@ -131,3 +131,30 @@ export interface IRuleChangeRecord {
   createdAt: string | Date;
   updatedAt: string | Date;
 }
+
+// Creation-time reviewer preview (POST /transactions/reviewer-preview). Informational only: the
+// groups are matched again when the transaction is created.
+export interface IReviewerPreviewMember {
+  userId: number;
+  userKeyId: number;
+}
+
+export interface IReviewerPreviewGroup {
+  id: number;
+  name: string;
+  description: string | null;
+  threshold: number;
+  members: IReviewerPreviewMember[];
+}
+
+export interface IReviewerPreview {
+  groups: IReviewerPreviewGroup[];
+}
+
+// Ad-hoc reviewers sent on create, on top of any auto-matched groups. When `threshold` is
+// omitted the back-end requires every member to accept.
+export interface IAdHocReviewers {
+  members: IReviewerPreviewMember[];
+  threshold?: number;
+}
+

@@ -33,7 +33,6 @@ describe('ReviewerPreviewDto serialization', () => {
   // leave the server, never internal columns such as member row ids or timestamps.
   it('exposes only the documented group and member fields', () => {
     const internal = {
-      digest: 'abc',
       groups: [
         {
           id: 1,
@@ -52,7 +51,6 @@ describe('ReviewerPreviewDto serialization', () => {
     });
 
     expect(JSON.parse(JSON.stringify(out))).toEqual({
-      digest: 'abc',
       groups: [
         {
           id: 1,

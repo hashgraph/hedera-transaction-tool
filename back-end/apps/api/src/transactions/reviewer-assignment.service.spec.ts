@@ -7,11 +7,11 @@ import {
   ReviewerRule,
   TransactionEntity,
   TransactionReviewerList,
+  TransactionReviewerListMember,
   TransactionType,
 } from '@entities';
 
-import { ReviewerAssignmentService, ReviewerDigestMismatchError } from './reviewer-assignment.service';
-import { computeReviewerDigest, toCanonicalGroups } from './reviewer-digest';
+import { ReviewerAssignmentService } from './reviewer-assignment.service';
 
 const NETWORK = 'testnet';
 
@@ -197,60 +197,6 @@ describe('ReviewerAssignmentService', () => {
     });
   });
 
-  describe('assign with an expected digest', () => {
-    const group = {
-      id: 10, name: 'G', description: null, threshold: 1,
-      members: [{ userId: 7, userKeyId: 1, groupId: 10 }],
-    } as unknown as ReviewerGroup;
-    const digest = computeReviewerDigest(toCanonicalGroups([group]));
-
-    beforeEach(() => {
-      em.find.mockResolvedValueOnce([makeEntity()]);
-      em.find.mockResolvedValueOnce([makeRule()]);
-      em.find.mockResolvedValueOnce([group]);
-    });
-
-    it('snapshots when the digest matches', async () => {
-      const result = await service.assign(1, TransactionType.ACCOUNT_CREATE, NETWORK, em, digest);
-
-      expect(result).toBe(true);
-      expect(em.save).toHaveBeenCalledWith(TransactionReviewerList, expect.anything());
-    });
-
-    it('writes nothing and throws with the current groups and digest on mismatch', async () => {
-      const error = await service
-        .assign(1, TransactionType.ACCOUNT_CREATE, NETWORK, em, 'stale')
-        .catch(e => e);
-
-      expect(error).toBeInstanceOf(ReviewerDigestMismatchError);
-      expect(error.digest).toBe(digest);
-      expect(error.groups).toEqual(toCanonicalGroups([group]));
-      expect(em.save).not.toHaveBeenCalled();
-    });
-
-    it('treats "no groups" as a mismatch when the preview had groups', async () => {
-      em.find.mockReset();
-      em.find.mockResolvedValueOnce([makeEntity()]);
-      em.find.mockResolvedValueOnce([]);
-
-      await expect(
-        service.assign(1, TransactionType.ACCOUNT_CREATE, NETWORK, em, digest),
-      ).rejects.toBeInstanceOf(ReviewerDigestMismatchError);
-    });
-
-    it('accepts the empty digest when nothing matches and the preview had nothing', async () => {
-      em.find.mockReset();
-      em.find.mockResolvedValueOnce([makeEntity()]);
-      em.find.mockResolvedValueOnce([]);
-
-      const result = await service.assign(
-        1, TransactionType.ACCOUNT_CREATE, NETWORK, em, computeReviewerDigest([]),
-      );
-
-      expect(result).toBe(false);
-    });
-  });
-
   describe('assignAdHoc', () => {
     it('creates one unnamed list with the given threshold and members', async () => {
       await service.assignAdHoc(
@@ -281,6 +227,60 @@ describe('ReviewerAssignmentService', () => {
         TransactionReviewerList,
         expect.objectContaining({ threshold: 2 }),
       );
+    });
+
+    describe('deduplication against auto-matched reviewers', () => {
+      const adHocMembers = () => (em.save as jest.Mock).mock.calls.find(([, d]) => Array.isArray(d))?.[1];
+
+      it('drops users already in a matched list', async () => {
+        em.find.mockResolvedValueOnce([{ userId: 2 }] as any);
+
+        const created = await service.assignAdHoc(
+          5,
+          { members: [{ userId: 2, userKeyId: 20 }, { userId: 3, userKeyId: 30 }] },
+          em,
+        );
+
+        expect(created).toBe(true);
+        expect(em.find).toHaveBeenCalledWith(TransactionReviewerListMember, {
+          where: { list: { transactionId: 5 } },
+          select: { userId: true },
+        });
+        expect(adHocMembers()).toEqual([expect.objectContaining({ userId: 3, userKeyId: 30 })]);
+        // default threshold is "everyone remaining", not the original count
+        expect(em.save).toHaveBeenCalledWith(
+          TransactionReviewerList,
+          expect.objectContaining({ threshold: 1 }),
+        );
+      });
+
+      it('caps an explicit threshold to the remaining members', async () => {
+        em.find.mockResolvedValueOnce([{ userId: 2 }] as any);
+
+        await service.assignAdHoc(
+          5,
+          { members: [{ userId: 2, userKeyId: 20 }, { userId: 3, userKeyId: 30 }], threshold: 2 },
+          em,
+        );
+
+        expect(em.save).toHaveBeenCalledWith(
+          TransactionReviewerList,
+          expect.objectContaining({ threshold: 1 }),
+        );
+      });
+
+      it('creates no list when every ad-hoc reviewer is already covered', async () => {
+        em.find.mockResolvedValueOnce([{ userId: 2 }, { userId: 3 }] as any);
+
+        const created = await service.assignAdHoc(
+          5,
+          { members: [{ userId: 2, userKeyId: 20 }, { userId: 3, userKeyId: 30 }] },
+          em,
+        );
+
+        expect(created).toBe(false);
+        expect(em.save).not.toHaveBeenCalled();
+      });
     });
   });
 

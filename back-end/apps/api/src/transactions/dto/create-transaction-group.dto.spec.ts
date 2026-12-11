@@ -83,7 +83,7 @@ describe('CreateTransactionGroupDto', () => {
     expect(descriptionError?.constraints).toHaveProperty('maxLength');
   })
 
-  describe('reviewer digest, reviewers and observers on group items', () => {
+  describe('reviewers and observers on group items', () => {
     const item = (extra: Record<string, unknown> = {}) => ({
       seq: 1,
       transaction: {
@@ -107,7 +107,6 @@ describe('CreateTransactionGroupDto', () => {
 
     test('are accepted on an item transaction, so group create carries them like single create', () => {
       const dto = group({
-        reviewerDigest: 'abc',
         reviewers: { members: [{ userId: 1, userKeyId: 2 }], threshold: 1 },
         observerUsers: [{ userId: 5, role: 'STATUS' }],
       })

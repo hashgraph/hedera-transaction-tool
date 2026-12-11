@@ -107,6 +107,9 @@ model TransactionDraft {
   isTemplate       Boolean? @default(false)
   details          String?
   submitManually   Boolean  @default(false)
+  // JSON
+  observers        String?
+  adHocReviewers   String?
   user             User     @relation(fields: [user_id], references: [id])
 
   GroupItem GroupItem[]

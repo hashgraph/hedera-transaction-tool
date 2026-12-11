@@ -157,7 +157,7 @@ describe('TransactionsController', () => {
   describe('previewReviewers', () => {
     it('delegates to the service', async () => {
       const body = { transactionBytes: Buffer.from([1]), mirrorNetwork: 'testnet' };
-      const preview = { groups: [], digest: 'abc' };
+      const preview = { groups: [] };
       transactionService.previewReviewers.mockResolvedValue(preview);
 
       expect(await controller.previewReviewers(body)).toBe(preview);
