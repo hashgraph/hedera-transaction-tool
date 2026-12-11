@@ -51,10 +51,10 @@ catalog:
   '@types/bcrypt': 6.0.0
   '@types/better-sqlite3': 9.6.0
   '@types/jest': 30.0.0
-  '@types/node': 26.6.6
+  '@types/node': 26.6.11
   '@types/semver': 7.8.0
   argon2: 0.45.2
-  axios: 1.21.1
+  axios: 1.22.0
   bcrypt: 6.0.0
   bcryptjs: 3.0.3
   better-sqlite3: 13.2.0
@@ -118,7 +118,7 @@ overrides:
   "node-abi": "4.38.0"
   "follow-redirects": "1.16.2"
   "minimatch@>=7.0.0": "11.0.7"
-  "glob@>=9.0.0": "14.0.6"
+  "glob@>=9.0.0": "15.0.0"
   "effect": "3.22.1"
   "engine.io": "6.6.13"
   "cross-spawn@<7.1.1": "7.1.2"
