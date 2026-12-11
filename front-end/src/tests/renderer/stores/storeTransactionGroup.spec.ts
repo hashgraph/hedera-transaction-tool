@@ -102,15 +102,69 @@ describe('useTransactionGroupStore', () => {
       });
 
       vi.mocked(getGroupItems).mockResolvedValue([
-        { transaction_id: null, transaction_draft_id: 'draft-1', transaction_group_id: 'group-1', seq: '0' },
-        { transaction_id: null, transaction_draft_id: 'draft-2', transaction_group_id: 'group-1', seq: '1' },
-        { transaction_id: null, transaction_draft_id: 'draft-3', transaction_group_id: 'group-1', seq: '2' },
+        {
+          transaction_id: null,
+          transaction_draft_id: 'draft-1',
+          transaction_group_id: 'group-1',
+          seq: '0',
+        },
+        {
+          transaction_id: null,
+          transaction_draft_id: 'draft-2',
+          transaction_group_id: 'group-1',
+          seq: '1',
+        },
+        {
+          transaction_id: null,
+          transaction_draft_id: 'draft-3',
+          transaction_group_id: 'group-1',
+          seq: '2',
+        },
       ]);
 
       vi.mocked(getDrafts).mockResolvedValue([
-        { id: 'draft-1', created_at: new Date(), updated_at: new Date(), user_id: 'user-1', transactionBytes: '0x01', type: 'Transfer', description: 'tx1', isTemplate: null, details: null, submitManually: false, observers: null, adHocReviewers: null },
-        { id: 'draft-2', created_at: new Date(), updated_at: new Date(), user_id: 'user-1', transactionBytes: '0x02', type: 'Transfer', description: 'tx2', isTemplate: null, details: null, submitManually: false, observers: null, adHocReviewers: null },
-        { id: 'draft-3', created_at: new Date(), updated_at: new Date(), user_id: 'user-1', transactionBytes: '0x03', type: 'Transfer', description: 'tx3', isTemplate: null, details: null, submitManually: false, observers: null, adHocReviewers: null },
+        {
+          id: 'draft-1',
+          created_at: new Date(),
+          updated_at: new Date(),
+          user_id: 'user-1',
+          transactionBytes: '0x01',
+          type: 'Transfer',
+          description: 'tx1',
+          isTemplate: null,
+          details: null,
+          submitManually: false,
+          observers: null,
+          adHocReviewers: null,
+        },
+        {
+          id: 'draft-2',
+          created_at: new Date(),
+          updated_at: new Date(),
+          user_id: 'user-1',
+          transactionBytes: '0x02',
+          type: 'Transfer',
+          description: 'tx2',
+          isTemplate: null,
+          details: null,
+          submitManually: false,
+          observers: null,
+          adHocReviewers: null,
+        },
+        {
+          id: 'draft-3',
+          created_at: new Date(),
+          updated_at: new Date(),
+          user_id: 'user-1',
+          transactionBytes: '0x03',
+          type: 'Transfer',
+          description: 'tx3',
+          isTemplate: null,
+          details: null,
+          submitManually: false,
+          observers: null,
+          adHocReviewers: null,
+        },
       ]);
 
       vi.mocked(getTransactionFromBytes).mockReturnValue(mockTransaction as any);
@@ -126,7 +180,6 @@ describe('useTransactionGroupStore', () => {
       // the one left at its original validStart is reused as-is.
       expect(vi.mocked(Transaction.fromBytes)).toHaveBeenCalledTimes(2);
     });
-
   });
 
   describe('addGroupItem', () => {
@@ -340,7 +393,7 @@ describe('useTransactionGroupStore', () => {
       expect(store.groupItems.map(i => i.seq)).toEqual(['0', '1', '2', '3', '4']);
     });
 
-    test('editing an item\'s validStart reorders the list and the row follows', () => {
+    test("editing an item's validStart reorders the list and the row follows", () => {
       // 5 items at 0,5,10,15,20 (ms); edit the last (seq 4, t=20) down to t=11.
       const seeded = items([0, 5, 10, 15, 20]);
       store.groupItems.push(...seeded);
@@ -477,9 +530,7 @@ describe('useTransactionGroupStore', () => {
 
     test('copies the ad-hoc reviewers to the duplicate', () => {
       const adHocReviewers = { members: [{ userId: 2, userKeyId: 20 }], threshold: 1 };
-      store.groupItems.push(
-        createGroupItem({ seq: '0', adHocReviewers }),
-      );
+      store.groupItems.push(createGroupItem({ seq: '0', adHocReviewers }));
 
       store.duplicateGroupItem(0);
 
@@ -512,6 +563,23 @@ describe('useTransactionGroupStore', () => {
       expect(store.groupItems).toHaveLength(2);
       expect(store.groupItems[0].description).toBe('a');
       expect(store.groupItems[1].description).toBe('c');
+    });
+  });
+
+  describe('removeAllGroupItems', () => {
+    test('removes every transaction but keeps the group-level fields', () => {
+      store.description = 'Monthly payouts';
+      store.sequential = true;
+      store.groupValidStart = new Date(5000);
+      store.groupItems.push(createGroupItem({ seq: '0' }), createGroupItem({ seq: '1' }));
+
+      store.removeAllGroupItems();
+
+      expect(store.groupItems).toEqual([]);
+      expect(store.description).toBe('Monthly payouts');
+      expect(store.sequential).toBe(true);
+      expect(store.groupValidStart.getTime()).toBe(5000);
+      expect(store.isModified()).toBe(true);
     });
   });
 
@@ -563,7 +631,9 @@ describe('useTransactionGroupStore', () => {
         groupValidStart: new Date(1000),
       } as never);
       vi.mocked(getGroupItems).mockResolvedValue([{ seq: '0' }] as never);
-      store.groupItems.push(createGroupItem({ payerAccountId: '0.0.1', validStart: new Date(1000) }));
+      store.groupItems.push(
+        createGroupItem({ payerAccountId: '0.0.1', validStart: new Date(1000) }),
+      );
 
       await store.saveGroup('user-1', 'desc', new Date(1000));
 
@@ -674,8 +744,12 @@ describe('useTransactionGroupStore', () => {
     });
 
     test('updateTransactionValidStarts preserves item rowKeys across per-tick rewrites', () => {
-      store.addGroupItem(createGroupItem({ seq: '0', payerAccountId: '0.0.1', validStart: new Date(1000) }));
-      store.addGroupItem(createGroupItem({ seq: '1', payerAccountId: '0.0.1', validStart: new Date(2000) }));
+      store.addGroupItem(
+        createGroupItem({ seq: '0', payerAccountId: '0.0.1', validStart: new Date(1000) }),
+      );
+      store.addGroupItem(
+        createGroupItem({ seq: '1', payerAccountId: '0.0.1', validStart: new Date(2000) }),
+      );
       const rowKeysBefore = store.groupItems.map(i => i.rowKey);
 
       store.updateTransactionValidStarts(new Date(5000));
@@ -684,9 +758,12 @@ describe('useTransactionGroupStore', () => {
       expect(rowKeysAfter).toEqual(rowKeysBefore);
     });
 
-    test('fetchGroup restores each item\'s isManual from the persisted draft', async () => {
+    test("fetchGroup restores each item's isManual from the persisted draft", async () => {
       const base = Date.now() + 120_000;
-      const starts: Record<string, Date> = { '0x01': new Date(base), '0x02': new Date(base + 5000) };
+      const starts: Record<string, Date> = {
+        '0x01': new Date(base),
+        '0x02': new Date(base + 5000),
+      };
 
       vi.mocked(getGroup).mockResolvedValue({
         id: 'group-1',
@@ -696,12 +773,48 @@ describe('useTransactionGroupStore', () => {
         groupValidStart: new Date(base),
       });
       vi.mocked(getGroupItems).mockResolvedValue([
-        { transaction_id: null, transaction_draft_id: 'd1', transaction_group_id: 'group-1', seq: '0' },
-        { transaction_id: null, transaction_draft_id: 'd2', transaction_group_id: 'group-1', seq: '1' },
+        {
+          transaction_id: null,
+          transaction_draft_id: 'd1',
+          transaction_group_id: 'group-1',
+          seq: '0',
+        },
+        {
+          transaction_id: null,
+          transaction_draft_id: 'd2',
+          transaction_group_id: 'group-1',
+          seq: '1',
+        },
       ]);
       vi.mocked(getDrafts).mockResolvedValue([
-        { id: 'd1', created_at: new Date(), updated_at: new Date(), user_id: 'u', transactionBytes: '0x01', type: 'Transfer', description: 'a', isTemplate: null, details: null, submitManually: true, observers: null, adHocReviewers: null },
-        { id: 'd2', created_at: new Date(), updated_at: new Date(), user_id: 'u', transactionBytes: '0x02', type: 'Transfer', description: 'b', isTemplate: null, details: null, submitManually: false, observers: null, adHocReviewers: null },
+        {
+          id: 'd1',
+          created_at: new Date(),
+          updated_at: new Date(),
+          user_id: 'u',
+          transactionBytes: '0x01',
+          type: 'Transfer',
+          description: 'a',
+          isTemplate: null,
+          details: null,
+          submitManually: true,
+          observers: null,
+          adHocReviewers: null,
+        },
+        {
+          id: 'd2',
+          created_at: new Date(),
+          updated_at: new Date(),
+          user_id: 'u',
+          transactionBytes: '0x02',
+          type: 'Transfer',
+          description: 'b',
+          isTemplate: null,
+          details: null,
+          submitManually: false,
+          observers: null,
+          adHocReviewers: null,
+        },
       ]);
       vi.mocked(getTransactionFromBytes).mockImplementation(
         (bytes: any) =>
@@ -721,7 +834,10 @@ describe('useTransactionGroupStore', () => {
 
     test('fetchGroup restores observers and ad-hoc reviewers, tolerating old rows', async () => {
       const base = Date.now() + 120_000;
-      const starts: Record<string, Date> = { '0x01': new Date(base), '0x02': new Date(base + 5000) };
+      const starts: Record<string, Date> = {
+        '0x01': new Date(base),
+        '0x02': new Date(base + 5000),
+      };
       const adHoc = { members: [{ userId: 4 }], threshold: 1 };
 
       vi.mocked(getGroup).mockResolvedValue({
@@ -732,12 +848,48 @@ describe('useTransactionGroupStore', () => {
         groupValidStart: new Date(base),
       });
       vi.mocked(getGroupItems).mockResolvedValue([
-        { transaction_id: null, transaction_draft_id: 'd1', transaction_group_id: 'group-1', seq: '0' },
-        { transaction_id: null, transaction_draft_id: 'd2', transaction_group_id: 'group-1', seq: '1' },
+        {
+          transaction_id: null,
+          transaction_draft_id: 'd1',
+          transaction_group_id: 'group-1',
+          seq: '0',
+        },
+        {
+          transaction_id: null,
+          transaction_draft_id: 'd2',
+          transaction_group_id: 'group-1',
+          seq: '1',
+        },
       ]);
       vi.mocked(getDrafts).mockResolvedValue([
-        { id: 'd1', created_at: new Date(), updated_at: new Date(), user_id: 'u', transactionBytes: '0x01', type: 'Transfer', description: 'a', isTemplate: null, details: null, submitManually: false, observers: '[2,3]', adHocReviewers: JSON.stringify(adHoc) },
-        { id: 'd2', created_at: new Date(), updated_at: new Date(), user_id: 'u', transactionBytes: '0x02', type: 'Transfer', description: 'b', isTemplate: null, details: null, submitManually: false, observers: 'not json', adHocReviewers: null },
+        {
+          id: 'd1',
+          created_at: new Date(),
+          updated_at: new Date(),
+          user_id: 'u',
+          transactionBytes: '0x01',
+          type: 'Transfer',
+          description: 'a',
+          isTemplate: null,
+          details: null,
+          submitManually: false,
+          observers: '[2,3]',
+          adHocReviewers: JSON.stringify(adHoc),
+        },
+        {
+          id: 'd2',
+          created_at: new Date(),
+          updated_at: new Date(),
+          user_id: 'u',
+          transactionBytes: '0x02',
+          type: 'Transfer',
+          description: 'b',
+          isTemplate: null,
+          details: null,
+          submitManually: false,
+          observers: 'not json',
+          adHocReviewers: null,
+        },
       ]);
       vi.mocked(getTransactionFromBytes).mockImplementation(
         (bytes: any) =>
@@ -775,12 +927,48 @@ describe('useTransactionGroupStore', () => {
         groupValidStart: futureStart,
       });
       vi.mocked(getGroupItems).mockResolvedValue([
-        { transaction_id: null, transaction_draft_id: 'd1', transaction_group_id: 'group-1', seq: '0' },
-        { transaction_id: null, transaction_draft_id: 'd2', transaction_group_id: 'group-1', seq: '1' },
+        {
+          transaction_id: null,
+          transaction_draft_id: 'd1',
+          transaction_group_id: 'group-1',
+          seq: '0',
+        },
+        {
+          transaction_id: null,
+          transaction_draft_id: 'd2',
+          transaction_group_id: 'group-1',
+          seq: '1',
+        },
       ]);
       vi.mocked(getDrafts).mockResolvedValue([
-        { id: 'd1', created_at: new Date(), updated_at: new Date(), user_id: 'u', transactionBytes: '0x01', type: 'Transfer', description: 'a', isTemplate: null, details: null, submitManually: false, observers: null, adHocReviewers: null },
-        { id: 'd2', created_at: new Date(), updated_at: new Date(), user_id: 'u', transactionBytes: '0x02', type: 'Transfer', description: 'b', isTemplate: null, details: null, submitManually: false, observers: null, adHocReviewers: null },
+        {
+          id: 'd1',
+          created_at: new Date(),
+          updated_at: new Date(),
+          user_id: 'u',
+          transactionBytes: '0x01',
+          type: 'Transfer',
+          description: 'a',
+          isTemplate: null,
+          details: null,
+          submitManually: false,
+          observers: null,
+          adHocReviewers: null,
+        },
+        {
+          id: 'd2',
+          created_at: new Date(),
+          updated_at: new Date(),
+          user_id: 'u',
+          transactionBytes: '0x02',
+          type: 'Transfer',
+          description: 'b',
+          isTemplate: null,
+          details: null,
+          submitManually: false,
+          observers: null,
+          adHocReviewers: null,
+        },
       ]);
       vi.mocked(getTransactionFromBytes).mockReturnValue(mockTransaction as any);
 

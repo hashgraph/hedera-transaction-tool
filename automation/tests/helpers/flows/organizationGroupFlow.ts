@@ -32,7 +32,6 @@ export async function executeOrganizationGroupFromCsvFile({
   signAll,
   description = 'test',
 }: ExecuteOrganizationGroupFromCsvFileOptions): Promise<boolean> {
-  await groupPage.fillDescription(description);
   await groupPage.generateAndImportCsvFile(
     senderAccountId,
     receiverAccountId,
@@ -41,6 +40,7 @@ export async function executeOrganizationGroupFromCsvFile({
   const message = await groupPage.getToastMessage();
   expect(message).toBe('Import complete');
 
+  await groupPage.fillDescription(description);
   await groupPage.clickOnSignAndExecuteButton();
   await groupPage.closeGroupDraftModal();
   await groupPage.clickOnConfirmGroupTransactionButton();

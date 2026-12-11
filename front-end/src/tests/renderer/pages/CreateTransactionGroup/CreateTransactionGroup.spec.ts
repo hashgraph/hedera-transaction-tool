@@ -1,10 +1,17 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { reactive } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 
 import CreateTransactionGroup from '@renderer/pages/CreateTransactionGroup/CreateTransactionGroup.vue';
 
 const mocks = vi.hoisted(() => ({
+  route: { query: {} },
+  userStore: {
+    keyPairs: [],
+    personal: { id: 'local-user-id' },
+    selectedOrganization: null as { serverUrl: string } | null,
+  },
   toastError: vi.fn(),
   getDisplayTransactionType: vi.fn(),
   transactionGroupStore: {
@@ -18,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     getRequiredKeys: vi.fn(() => []),
     isModified: vi.fn(() => false),
     removeGroupItem: vi.fn(),
+    removeAllGroupItems: vi.fn(),
     saveGroup: vi.fn(),
     setModified: vi.fn(),
     updateTransactionValidStarts: vi.fn(),
@@ -26,9 +34,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave: vi.fn(),
-  useRoute: vi.fn(() => ({
-    query: {},
-  })),
+  useRoute: vi.fn(() => mocks.route),
   useRouter: vi.fn(() => ({
     previousTab: 'Drafts',
     push: vi.fn(),
@@ -36,15 +42,11 @@ vi.mock('vue-router', () => ({
 }));
 
 vi.mock('@renderer/stores/storeUser', () => ({
-  default: vi.fn(() => ({
-    keyPairs: [],
-    personal: { id: 'local-user-id' },
-    selectedOrganization: null,
-  })),
+  default: vi.fn(() => mocks.userStore),
 }));
 
 vi.mock('@renderer/stores/storeTransactionGroup', () => ({
-  default: vi.fn(() => mocks.transactionGroupStore),
+  default: vi.fn(() => reactive(mocks.transactionGroupStore)),
 }));
 
 vi.mock('@renderer/stores/storeNextTransactionV2.ts', () => ({
@@ -109,10 +111,14 @@ vi.mock('@hiero-ledger/sdk', async importOriginal => {
 describe('CreateTransactionGroup.vue', () => {
   beforeEach(() => {
     mocks.toastError.mockReset();
+    mocks.route.query = {};
+    mocks.transactionGroupStore.fetchGroup.mockReset();
+    mocks.userStore.selectedOrganization = null;
     mocks.transactionGroupStore.description = '';
     mocks.transactionGroupStore.groupItems = [];
     mocks.transactionGroupStore.sequential = false;
     mocks.transactionGroupStore.clearGroup.mockReset();
+    mocks.transactionGroupStore.removeAllGroupItems.mockReset();
     mocks.transactionGroupStore.setModified.mockReset();
     mocks.transactionGroupStore.updateTransactionValidStarts.mockReset();
     mocks.getDisplayTransactionType.mockReset();
@@ -161,7 +167,9 @@ describe('CreateTransactionGroup.vue', () => {
               '<div data-testid="p-empty-transaction-text">There are no Transactions at the moment.</div>',
           },
           ImportCSVController: {
-            template: '<div />',
+            emits: ['update:description'],
+            template:
+              '<button data-testid="csv-import-stub" @click="$emit(\'update:description\', \'From CSV\')" />',
           },
           RunningClockDatePicker: {
             template: '<div />',
@@ -262,7 +270,109 @@ describe('CreateTransactionGroup.vue', () => {
     await wrapper.find('[data-testid="button-delete-all"]').trigger('click');
     await wrapper.find('[data-testid="button-confirm-delete-all"]').trigger('click');
 
-    expect(mocks.transactionGroupStore.clearGroup).toHaveBeenCalled();
+    expect(mocks.transactionGroupStore.removeAllGroupItems).toHaveBeenCalled();
+    expect(mocks.transactionGroupStore.clearGroup).not.toHaveBeenCalled();
+  });
+
+  describe('group description sync', () => {
+    const descriptionInput = (wrapper: ReturnType<typeof mountCreateTransactionGroup>) =>
+      wrapper.find('[data-testid="input-transaction-group-description"]');
+
+    test('typing updates the store and marks the group modified', async () => {
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+
+      expect(mocks.transactionGroupStore.description).toBe('Typed');
+      expect(mocks.transactionGroupStore.setModified).toHaveBeenCalled();
+    });
+
+    test('a description set programmatically (CSV import) reaches the store', async () => {
+      const wrapper = mountCreateTransactionGroup();
+      await wrapper.find('[data-testid="csv-import-stub"]').trigger('click');
+      await flushPromises();
+
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', 'From CSV');
+      expect(mocks.transactionGroupStore.description).toBe('From CSV');
+    });
+
+    test('picking a CSV without a description row leaves the field and store empty', async () => {
+      mocks.transactionGroupStore.clearGroup.mockImplementation(() => {
+        reactive(mocks.transactionGroupStore).description = '';
+      });
+      mocks.userStore.selectedOrganization = { serverUrl: 'https://org.example.com' };
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+
+      await wrapper.find('input[type="file"]').trigger('change');
+      await flushPromises();
+
+      // The CSV stub emits nothing here, like a file with no "Transaction Description" row.
+      expect(mocks.transactionGroupStore.clearGroup).toHaveBeenCalled();
+      expect(mocks.transactionGroupStore.description).toBe('');
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', '');
+    });
+
+    test('picking a CSV with a description row replaces the typed description', async () => {
+      mocks.transactionGroupStore.clearGroup.mockImplementation(() => {
+        reactive(mocks.transactionGroupStore).description = '';
+      });
+      mocks.userStore.selectedOrganization = { serverUrl: 'https://org.example.com' };
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+
+      await wrapper.find('input[type="file"]').trigger('change');
+      await wrapper.find('[data-testid="csv-import-stub"]').trigger('click');
+      await flushPromises();
+
+      expect(mocks.transactionGroupStore.description).toBe('From CSV');
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', 'From CSV');
+    });
+
+    test('Delete All keeps the description', async () => {
+      mocks.transactionGroupStore.groupItems = [
+        {
+          rowKey: 'test-item-1',
+          description: 'transaction',
+          payerAccountId: '0.0.2',
+          transactionBytes: new Uint8Array([1]),
+          type: 'Account Create',
+          validStart: new Date(),
+        },
+      ];
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+      await wrapper.find('[data-testid="button-delete-all"]').trigger('click');
+      await wrapper.find('[data-testid="button-confirm-delete-all"]').trigger('click');
+
+      expect(mocks.transactionGroupStore.description).toBe('Typed');
+    });
+
+    test('a loaded draft shows its description without marking the group modified', async () => {
+      mocks.route.query = { id: 'draft-1' };
+      mocks.transactionGroupStore.fetchGroup.mockImplementation(async () => {
+        reactive(mocks.transactionGroupStore).description = 'From draft';
+      });
+      const wrapper = mountCreateTransactionGroup();
+      await flushPromises();
+
+      expect(mocks.transactionGroupStore.fetchGroup).toHaveBeenCalledWith(
+        'draft-1',
+        expect.anything(),
+      );
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', 'From draft');
+      expect(mocks.transactionGroupStore.description).toBe('From draft');
+      expect(mocks.transactionGroupStore.setModified).not.toHaveBeenCalled();
+    });
+
+    test('clearing the store description also clears the field', async () => {
+      const wrapper = mountCreateTransactionGroup();
+      await descriptionInput(wrapper).setValue('Typed');
+
+      reactive(mocks.transactionGroupStore).description = '';
+      await flushPromises();
+
+      expect(descriptionInput(wrapper).element).toHaveProperty('value', '');
+    });
   });
 
   test('check maxLength is set on description <input>', () => {
@@ -271,7 +381,7 @@ describe('CreateTransactionGroup.vue', () => {
     expect(element instanceof HTMLInputElement).toBe(true);
     const input = element as HTMLInputElement;
     expect(input.maxLength).toBe(4000);
-  })
+  });
 
   describe('group item row', () => {
     const baseItem = {

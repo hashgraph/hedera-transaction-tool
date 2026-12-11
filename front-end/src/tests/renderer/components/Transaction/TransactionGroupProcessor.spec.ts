@@ -176,6 +176,17 @@ describe('TransactionGroupProcessor.vue', () => {
     expect(onSubmitted).toHaveBeenCalledWith(8, 'b');
   });
 
+  test('sends each transaction its own description, not its memo', async () => {
+    await confirm([
+      { ...buildItem(0), description: 'Pay vendor' },
+      { ...buildItem(1), description: '' },
+    ]);
+
+    const [first, second] = mocks.submitGroup.mock.calls[0][4];
+    expect(first.transaction.description).toBe('Pay vendor');
+    expect(second.transaction.description).toBe('');
+  });
+
   test('does not submit when freezing fails', async () => {
     mocks.freeze.mockRejectedValue(new Error('freeze failed'));
     const { onSubmitted } = await confirm();
