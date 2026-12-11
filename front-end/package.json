@@ -84,7 +84,7 @@
     "@vue/test-utils": "2.6.0",
     "@vue/tsconfig": "0.9.1",
     "axios-mock-adapter": "2.1.0",
-    "electron": "45.5.0",
+    "electron": "45.6.1",
     "electron-builder": "26.18.0",
     "eslint": "catalog:",
     "eslint-plugin-vue": "10.13.0",
