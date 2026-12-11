@@ -1,4 +1,5 @@
 import {
+  emailBackendHeading,
   emailBody,
   emailHeader,
   emailWarning,
@@ -11,7 +12,7 @@ export const generateResetPasswordMessage = (additionalData: Record<string, any>
 
   const content = `
     ${emailHeader("Password Reset", "Hedera Transaction Tool")}
-    ${emailBody(resetPasswordEmailBody(otp, serverUrl))}
+    ${emailBody(`${emailBackendHeading(serverUrl)}${resetPasswordEmailBody(otp, serverUrl)}`)}
   `;
 
   return emailWrapper(content);

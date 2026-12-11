@@ -1,6 +1,7 @@
 import { generateResetPasswordMessage, resetPasswordEmailBody } from './reset-password';
 
 jest.mock('@app/common/templates/layout', () => ({
+  emailBackendHeading: jest.fn((url) => (url ? `<BACKEND:${url}>` : '')),
   emailHeader: jest.fn((title, subtitle) => `<HEADER title="${title}" subtitle="${subtitle}">`),
   emailBody: jest.fn((content) => `<BODY>${content}</BODY>`),
   emailWarning: jest.fn((msg) => `<WARNING:${msg}>`),
@@ -114,5 +115,12 @@ describe('reset-password templates', () => {
         expect(escapeHtml).toHaveBeenCalledWith(otp);
       });
     });
+  });
+});
+
+describe('reset-password transactional backend heading', () => {
+  it('renders the backend heading inside the body', () => {
+    const result = generateResetPasswordMessage({ otp: '123456', serverUrl: 'https://www.acmeprod.com' });
+    expect(result).toContain('<BACKEND:https://www.acmeprod.com>');
   });
 });

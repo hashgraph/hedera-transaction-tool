@@ -1,9 +1,10 @@
+import { vi } from 'vitest';
 import { PrivateKey } from '@hiero-ledger/sdk';
 
 import {
   buildReviewAttestationMessage,
   verifyReviewSignature,
-} from '@shared/utils/reviewerReviewVerification';
+} from '@renderer/utils/reviewerReviewVerification';
 
 const makeReviewer = () => {
   const key = PrivateKey.generateED25519();
@@ -105,5 +106,22 @@ describe('review-record verification', () => {
         signature: 'not-hex',
       }),
     ).toBe('invalid');
+  });
+
+  test('verifies without relying on Buffer, which the renderer does not have', () => {
+    const signature = signReview(reviewer, true, null);
+    vi.stubGlobal('Buffer', undefined);
+    try {
+      expect(
+        verifyReviewSignature(transactionId, transactionHash, {
+          accepted: true,
+          note: null,
+          userKey: reviewer.userKey,
+          signature,
+        }),
+      ).toBe('verified');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

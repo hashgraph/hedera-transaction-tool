@@ -5,6 +5,7 @@ import {
   emailBody,
   emailReviewButton,
   emailWarning,
+  emailBackendHeading,
   escapeHtml,
   emailCardTable,
   emailCardRow,
@@ -169,6 +170,38 @@ describe('layout templates', () => {
       const result = emailReviewButton('route', '<b>danger</b>');
       expect(result).not.toContain('<b>');
       expect(result).toContain('&lt;b&gt;');
+    });
+  });
+
+  describe('emailBackendHeading', () => {
+    it('shows the host without scheme or trailing slash', () => {
+      const result = emailBackendHeading('https://www.acmeproduction.com/');
+      expect(result).toContain('>www<span>.</span>acmeproduction<span>.</span>com</h2>');
+      expect(result.replace(/<[^>]+>/g, '')).toContain('www.acmeproduction.com');
+    });
+
+    it('returns empty string for unset or blank values', () => {
+      expect(emailBackendHeading(undefined)).toBe('');
+      expect(emailBackendHeading('  ')).toBe('');
+      expect(emailBackendHeading(42)).toBe('');
+    });
+
+    it('escapes the value', () => {
+      expect(emailBackendHeading('https://a.com/<script>x</script>')).not.toContain('<script>');
+    });
+
+    it('never shows credentials or query strings', () => {
+      const result = emailBackendHeading('https://user:secret@www.acmeprod.com/path?token=abc#frag');
+      expect(result).not.toContain('secret');
+      expect(result).not.toContain('token');
+      expect(result.replace(/<[^>]+>/g, '')).toContain('www.acmeprod.com/path');
+    });
+
+    it('rejects non-http(s) schemes and unparseable values', () => {
+      expect(emailBackendHeading('javascript:alert(1)')).toBe('');
+      expect(emailBackendHeading('ftp://host.com')).toBe('');
+      expect(emailBackendHeading('www.acmeprod.com')).toBe('');
+      expect(emailBackendHeading('not a url')).toBe('');
     });
   });
 

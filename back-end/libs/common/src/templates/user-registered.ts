@@ -1,5 +1,6 @@
 import { Notification } from '@entities';
 import {
+  emailBackendHeading,
   emailBody,
   emailCardRow,
   emailCardTable,
@@ -13,7 +14,7 @@ export const generateUserRegisteredMessage = (additionalData: Record<string, unk
   const { url, tempPassword, downloadUrl } = additionalData;
   const content = `
     ${emailHeader("Welcome to the Transaction Tool!", "Hedera Transaction Tool")}
-    ${emailBody(userInvitedEmailBody(String(url), String(tempPassword), String(downloadUrl)))}
+    ${emailBody(`${emailBackendHeading(url)}${userInvitedEmailBody(String(url), String(tempPassword), String(downloadUrl))}`)}
   `;
 
   return emailWrapper(content);
@@ -33,6 +34,7 @@ export function generateNotifyUserRegisteredContent(...notifications: Notificati
 </p>`;
 
   const bodyContent = `
+    ${emailBackendHeading(notifications[0].additionalData?.appUrl)}
     ${intro}
     ${emailUserList(emails)}
     ${emailWarning("If this wasn't expected, review the list of contacts in the Transaction Tool.")}

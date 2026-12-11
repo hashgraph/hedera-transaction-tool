@@ -134,7 +134,7 @@ export class ApiKeysService {
         where: { id: claimedId },
         relations: { user: true },
       });
-      const additionalData: Record<string, unknown> = { reason };
+      const additionalData: Record<string, unknown> = { reason, ...this.appUrlData() };
       if (reason === ApiKeyRevokedReason.INACTIVITY) {
         additionalData.idleExpiryDays = this.idleExpiryDays();
       }
@@ -191,7 +191,11 @@ export class ApiKeysService {
       this.notificationsPublisher,
       apiKeys.map(apiKey => ({
         email: apiKey.user.email,
-        additionalData: { reason: ApiKeyRevokedReason.INACTIVITY, idleExpiryDays },
+        additionalData: {
+          reason: ApiKeyRevokedReason.INACTIVITY,
+          idleExpiryDays,
+          ...this.appUrlData(),
+        },
       })),
     );
   }
@@ -355,6 +359,12 @@ export class ApiKeysService {
 
   private hashSecret(secret: string): string {
     return createHash('sha256').update(secret).digest('hex');
+  }
+
+  /* Lets the email name the deployment it came from (same APP_URL the invite/reset emails use). */
+  private appUrlData(): { appUrl?: string } {
+    const appUrl = this.configService.get<string>('APP_URL');
+    return typeof appUrl === 'string' && appUrl ? { appUrl } : {};
   }
 
   private idleExpiryDays(): number {

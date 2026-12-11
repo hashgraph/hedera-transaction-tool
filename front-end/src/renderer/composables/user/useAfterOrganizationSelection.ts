@@ -8,6 +8,10 @@ import useDefaultOrganization from '@renderer/composables/user/useDefaultOrganiz
 
 import { get as getStoredMnemonics } from '@renderer/services/mnemonicService';
 
+import { createLogger } from '@renderer/utils/logger';
+
+const logger = createLogger('renderer.composable.afterOrganizationSelection');
+
 import {
   assertUserLoggedIn,
   getLocalKeyPairs,
@@ -37,6 +41,9 @@ export default function useAfterOrganizationSelection() {
       getStoredMnemonics({ where: { user_id: user.personal.id } }),
     );
     if (!keyPairs || !mnemonics) {
+      logger.warn('Failed to load key pairs or mnemonics; falling back to personal', {
+        organizationId: organization?.id ?? null,
+      });
       await user.selectOrganization(null);
       throw new Error('Failed to retrieve key pairs or mnemonics');
     }
@@ -51,7 +58,15 @@ export default function useAfterOrganizationSelection() {
     if (router.currentRoute.value.name === 'migrate') return;
 
     const organization = user.selectedOrganization;
+    logger.debug('Handling navigation after organization selection', {
+      organizationId: organization?.id ?? null,
+      isLoading: organization?.isLoading ?? null,
+      isServerActive: organization && !organization.isLoading ? organization.isServerActive : null,
+    });
     if (organization !== null && !isOrganizationActive(organization)) {
+      logger.warn('Selected organization is not active; falling back to personal and clearing last', {
+        organizationId: organization.id,
+      });
       await user.selectOrganization(null);
       await setLast(null);
       return;

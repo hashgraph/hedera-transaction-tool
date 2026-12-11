@@ -1,9 +1,17 @@
 // @vitest-environment happy-dom
-import { describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 
 import EmailLoginForm from '@renderer/pages/UserLogin/components/EmailLoginForm.vue';
 import { GLOBAL_MODAL_LOADER_KEY } from '@renderer/providers';
+
+const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  select: vi.fn(),
+  shouldShowAccountSetup: vi.fn(),
+  loginLocal: vi.fn(),
+  secretHashes: [] as string[],
+}));
 
 vi.mock('bootstrap/js/dist/tooltip', () => ({
   default: {
@@ -15,19 +23,25 @@ vi.mock('bootstrap/js/dist/tooltip', () => ({
 
 vi.mock('vue-router', () => ({
   useRouter: vi.fn(() => ({
-    push: vi.fn(),
+    push: mocks.push,
   })),
 }));
 
 vi.mock('@renderer/stores/storeUser', () => ({
   default: vi.fn(() => ({
     login: vi.fn(),
-    personal: null,
+    personal: {},
     refetchOrganizations: vi.fn(),
-    secretHashes: [],
+    get secretHashes() {
+      return mocks.secretHashes;
+    },
     setAccountSetupStarted: vi.fn(),
     setPassword: vi.fn(),
   })),
+}));
+
+vi.mock('@renderer/stores/storeAccountSetup', () => ({
+  default: vi.fn(() => ({ shouldShowAccountSetup: mocks.shouldShowAccountSetup })),
 }));
 
 vi.mock('@renderer/composables/useCreateTooltips', () => ({
@@ -46,12 +60,12 @@ vi.mock('@renderer/composables/user/useSetupStores', () => ({
 
 vi.mock('@renderer/composables/user/useDefaultOrganization', () => ({
   default: vi.fn(() => ({
-    select: vi.fn(),
+    select: mocks.select,
   })),
 }));
 
 vi.mock('@renderer/services/userService', () => ({
-  loginLocal: vi.fn(),
+  loginLocal: mocks.loginLocal,
   registerLocal: vi.fn(),
 }));
 
@@ -77,10 +91,15 @@ vi.mock('@renderer/utils', () => ({
 }));
 
 describe('EmailLoginForm.vue registration mode', () => {
-  function mountRegistrationForm() {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.secretHashes = [];
+  });
+
+  function mountRegistrationForm(shouldRegister = true) {
     return mount(EmailLoginForm, {
       props: {
-        shouldRegister: true,
+        shouldRegister,
       },
       global: {
         provide: {
@@ -184,5 +203,37 @@ describe('EmailLoginForm.vue registration mode', () => {
     await checkbox.setValue(true);
 
     expect((checkbox.element as HTMLInputElement).checked).toBe(true);
+  });
+
+  describe('login', () => {
+    async function submitLogin() {
+      mocks.loginLocal.mockResolvedValue({ id: 'u1', email: 'member@example.com' });
+      const wrapper = mountRegistrationForm(false);
+      await wrapper.find('[data-testid="input-email"]').setValue('member@example.com');
+      await wrapper.find('[data-testid="input-password"]').setValue('123456789a');
+      await wrapper.find('form').trigger('submit');
+      await vi.waitFor(() => expect(mocks.loginLocal).toHaveBeenCalled());
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+
+    test('restores the last organization when key setup was skipped', async () => {
+      mocks.secretHashes = [];
+      mocks.shouldShowAccountSetup.mockResolvedValue(false);
+
+      await submitLogin();
+
+      expect(mocks.push).not.toHaveBeenCalledWith({ name: 'accountSetup' });
+      expect(mocks.select).toHaveBeenCalled();
+    });
+
+    test('routes to account setup when keys are missing and setup was not skipped', async () => {
+      mocks.secretHashes = [];
+      mocks.shouldShowAccountSetup.mockResolvedValue(true);
+
+      await submitLogin();
+
+      expect(mocks.push).toHaveBeenCalledWith({ name: 'accountSetup' });
+      expect(mocks.select).not.toHaveBeenCalled();
+    });
   });
 });

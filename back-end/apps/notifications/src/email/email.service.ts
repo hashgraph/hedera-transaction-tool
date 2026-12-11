@@ -19,6 +19,7 @@ import { EmailNotificationDto } from '../dtos';
 @Injectable()
 export class EmailService implements OnModuleDestroy {
   private readonly sender: string;
+  private readonly appUrl: string | undefined;
   private readonly transporter = nodemailer.createTransport({
     host: this.configService.getOrThrow<string>('EMAIL_API_HOST'),
     port: this.configService.getOrThrow<number>('EMAIL_API_PORT'),
@@ -29,6 +30,7 @@ export class EmailService implements OnModuleDestroy {
 
   constructor(private readonly configService: ConfigService) {
     this.sender = configService.getOrThrow('SENDER_EMAIL');
+    this.appUrl = configService.get<string>('APP_URL')?.trim() || undefined;
 
     this.batcher = new DebouncedNotificationBatcher(
       this.processMessages.bind(this),
@@ -38,6 +40,19 @@ export class EmailService implements OnModuleDestroy {
       this.configService.get('REDIS_URL')!,
       'emails',
     );
+  }
+
+  /* Templates read the deployment URL from each notification's additionalData. */
+  private withAppUrl(notifications: Notification[]): Notification[] {
+    // Always overwrite: the heading must come from our own config, never from a payload.
+    return notifications.map(n => {
+      if (!this.appUrl && !(n.additionalData && 'appUrl' in n.additionalData)) return n;
+      const { appUrl: _ignored, ...rest } = (n.additionalData ?? {}) as Record<string, unknown>;
+      return {
+        ...n,
+        additionalData: this.appUrl ? { ...rest, appUrl: this.appUrl } : rest,
+      } as Notification;
+    });
   }
 
   private getAuthConfig() {
@@ -174,7 +189,7 @@ export class EmailService implements OnModuleDestroy {
     console.log(`Processing email batch for ${groupKey} with ${notifications.length} notifications in ${groupedNotifications.size} groups.`);
 
     for (const [type, notifs] of groupedNotifications.entries()) {
-      const htmlContent = generateEmailContent(type, ...notifs);
+      const htmlContent = generateEmailContent(type, ...this.withAppUrl(notifs));
 
       const mailOptions: SendMailOptions = {
         from: `"Transaction Tool" <${this.sender}>`,

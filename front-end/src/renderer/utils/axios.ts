@@ -232,6 +232,13 @@ export class AxiosWithCredentials {
     const requestOrigin = new URL(serverUrl).origin;
     const org = userStore.organizations.find(o => new URL(o.serverUrl).origin === requestOrigin);
     if (org === undefined) throw error;
+
+    // If the stored token no longer matches the one this request was sent with, another
+    // request already refreshed it. Keep the fresh token (clearing it would force an
+    // extra login) and let the caller retry with it.
+    const currentToken = userStore.getJwtToken(org.id);
+    if (currentToken && error.config?.headers?.Authorization !== `bearer ${currentToken}`) return;
+
     userStore.clearJwtToken(org.id);
     const { success } = await reconnectOrganization(serverUrl);
     if (!success) throw error;

@@ -11,7 +11,7 @@ import useVersionCheck from '@renderer/composables/useVersionCheck';
 
 import { tryAutoSignIn } from '@renderer/services/organizationCredentials';
 
-import { isOrganizationActive, isUserLoggedIn } from '@renderer/utils';
+import { isLoggedOutOrganization, isOrganizationActive, isUserLoggedIn } from '@renderer/utils';
 
 import AppButton from '@renderer/components/ui/AppButton.vue';
 import AppModal from '@renderer/components/ui/AppModal.vue';
@@ -43,6 +43,14 @@ const handleAutoLogin = async (password: string | null) => {
     .map(org => ({ id: org.id, nickname: org.nickname, serverUrl: org.serverUrl, key: org.key }));
 
   await user.refetchOrganizations();
+
+  // The org selected at launch (before the password was available) is a stale
+  // loginRequired copy; refetchOrganizations only refreshes the list, so
+  // re-select it or the login screen stays up until the user navigates away.
+  const selected = user.selectedOrganization;
+  if (isLoggedOutOrganization(selected)) {
+    await user.selectOrganization(selected);
+  }
 };
 
 const handleClose = () => (loginsSummaryModalShow.value = false);

@@ -2,6 +2,7 @@ import { generateTransactionReadyForReviewContent } from './transaction-ready-fo
 import { Notification } from '@entities';
 
 jest.mock('@app/common/templates/layout', () => ({
+  emailBackendHeading: jest.fn((url) => (url ? `<BACKEND:${url}>` : '')),
   emailWarning: jest.fn((msg) => `<WARNING:${msg}>`),
   renderTransactionEmailLayout: jest.fn((title, body) => `<LAYOUT title="${title}">${body}</LAYOUT>`),
   escapeHtml: jest.requireActual('@app/common/templates/layout').escapeHtml,
@@ -112,5 +113,18 @@ describe('transaction-ready-for-review templates', () => {
         generateTransactionReadyForReviewContent({} as Notification),
       ).not.toThrow();
     });
+  });
+});
+
+describe('transaction-ready-for-review backend heading', () => {
+  const n = (additionalData: Record<string, unknown>) =>
+    ({ additionalData: { network: 'testnet', transactionId: 'tx-1', username: 'a@b.com', ...additionalData } }) as unknown as import('@entities').Notification;
+
+  it('renders the backend heading when appUrl is set', () => {
+    expect(generateTransactionReadyForReviewContent(n({ appUrl: 'https://www.acmeprod.com' }))).toContain('<BACKEND:https://www.acmeprod.com>');
+  });
+
+  it('omits the backend heading when appUrl is not set', () => {
+    expect(generateTransactionReadyForReviewContent(n({}))).not.toContain('<BACKEND:');
   });
 });

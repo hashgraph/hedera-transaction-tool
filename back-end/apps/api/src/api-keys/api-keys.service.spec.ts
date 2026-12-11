@@ -324,6 +324,33 @@ describe('ApiKeysService', () => {
       );
     });
 
+    it('includes APP_URL in the revoked email payload when configured', async () => {
+      jest
+        .mocked(configService.get)
+        .mockImplementation((key: string) => (key === 'APP_URL' ? 'https://www.acmeprod.com' : 180));
+      buildQueryBuilder([{ id: 1 }]);
+      apiKeyRepo.findOne.mockResolvedValue({
+        id: 1,
+        userId: 1,
+        user: { email: 'owner@example.com' },
+      } as ApiKey);
+
+      await service.revoke(1, ApiKeyRevokedReason.PERMISSION_REMOVED, 99);
+
+      expect(notificationsPublisher.publish).toHaveBeenCalledWith(
+        'notifications.queue.email.api-key-revoked',
+        [
+          {
+            email: 'owner@example.com',
+            additionalData: {
+              reason: ApiKeyRevokedReason.PERMISSION_REMOVED,
+              appUrl: 'https://www.acmeprod.com',
+            },
+          },
+        ],
+      );
+    });
+
     it.each([ApiKeyRevokedReason.USER, ApiKeyRevokedReason.USER_REMOVED])(
       'does not email the owner when revoked for reason %s',
       async reason => {
@@ -646,6 +673,32 @@ describe('ApiKeysService', () => {
           {
             email: 'stale@example.com',
             additionalData: { reason: ApiKeyRevokedReason.INACTIVITY, idleExpiryDays: 180 },
+          },
+        ],
+      );
+    });
+
+    it('includes APP_URL in the stale-key email payload when configured', async () => {
+      jest
+        .mocked(configService.get)
+        .mockImplementation((key: string) => (key === 'APP_URL' ? 'https://www.acmeprod.com' : 180));
+      buildQueryBuilder([{ id: 1, userId: 2 }]);
+      apiKeyRepo.find.mockResolvedValue([
+        { id: 1, userId: 2, user: { email: 'stale@example.com' } } as ApiKey,
+      ]);
+
+      await service.revokeStaleKeys();
+
+      expect(notificationsPublisher.publish).toHaveBeenCalledWith(
+        'notifications.queue.email.api-key-revoked',
+        [
+          {
+            email: 'stale@example.com',
+            additionalData: {
+              reason: ApiKeyRevokedReason.INACTIVITY,
+              idleExpiryDays: 180,
+              appUrl: 'https://www.acmeprod.com',
+            },
           },
         ],
       );

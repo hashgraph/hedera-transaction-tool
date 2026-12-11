@@ -2,6 +2,7 @@ import { generateApiKeyRevokedMessage } from './api-key-revoked';
 import { ApiKeyRevokedReason } from '@entities';
 
 jest.mock('@app/common/templates/layout', () => ({
+  emailBackendHeading: jest.fn(url => (url ? `<BACKEND:${url}>` : '')),
   emailHeader: jest.fn((title, subtitle) => `<HEADER title="${title}" subtitle="${subtitle}">`),
   emailBody: jest.fn(content => `<BODY>${content}</BODY>`),
   emailWarning: jest.fn(msg => `<WARNING:${msg}>`),
@@ -73,5 +74,20 @@ describe('api-key-revoked templates', () => {
         'If you still need report access, generate a new key from your account settings.',
       );
     });
+  });
+});
+
+describe('api-key-revoked backend heading', () => {
+  it('renders the backend heading when appUrl is provided', () => {
+    const result = generateApiKeyRevokedMessage({
+      reason: ApiKeyRevokedReason.INACTIVITY,
+      appUrl: 'https://www.acmeprod.com',
+    });
+    expect(result).toContain('<BACKEND:https://www.acmeprod.com>');
+  });
+
+  it('omits the backend heading when appUrl is not provided', () => {
+    const result = generateApiKeyRevokedMessage({ reason: ApiKeyRevokedReason.INACTIVITY });
+    expect(result).not.toContain('<BACKEND:');
   });
 });
