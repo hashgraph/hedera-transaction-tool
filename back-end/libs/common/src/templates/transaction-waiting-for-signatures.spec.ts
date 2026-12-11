@@ -2,6 +2,7 @@ import { generateTransactionWaitingForSignaturesContent } from './transaction-wa
 import { Notification } from '@entities';
 
 jest.mock('@app/common/templates/layout', () => ({
+  emailBackendHeading: jest.fn((url) => (url ? `<BACKEND:${url}>` : '')),
   emailWarning: jest.fn((msg) => `<WARNING:${msg}>`),
   renderTransactionEmailLayout: jest.fn((title, body) => `<LAYOUT title="${title}">${body}</LAYOUT>`),
   escapeHtml: jest.requireActual('@app/common/templates/layout').escapeHtml,
@@ -128,6 +129,19 @@ describe('transaction-waiting-for-signatures templates', () => {
     it('returns the output of renderTransactionEmailLayout', () => {
       const result = generateTransactionWaitingForSignaturesContent(makeNotification());
       expect(result).toContain('<LAYOUT title="Transaction Signature Request">');
+    });
+
+    it('renders the backend heading above the intro when appUrl is set', () => {
+      const n = makeNotification();
+      (n.additionalData as Record<string, unknown>).appUrl = 'https://www.acmeproduction.com';
+      const result = generateTransactionWaitingForSignaturesContent(n);
+      expect(result).toContain('<BACKEND:https://www.acmeproduction.com>');
+      expect(result.indexOf('<BACKEND:')).toBeLessThan(result.indexOf('waiting for your signature'));
+    });
+
+    it('omits the backend heading when appUrl is not set', () => {
+      const result = generateTransactionWaitingForSignaturesContent(makeNotification());
+      expect(result).not.toContain('<BACKEND:');
     });
 
     it('handles missing additionalData gracefully', () => {

@@ -1,4 +1,5 @@
 import {
+  emailBackendHeading,
   emailWarning,
   renderTransactionEmailLayout,
 } from '@app/common/templates/layout';
@@ -13,6 +14,7 @@ export const generateTransactionCancelledContent = (...notifications: Notificati
   const breakdown = buildNetworkBreakdown(notifications);
 
   const intro = `
+${emailBackendHeading(notifications[0].additionalData?.appUrl)}
 <p style="margin:0 0 16px;font-size:15px;line-height:26px;color:#444444;">
   <strong>${count}</strong> ${nounPhrase} been cancelled before being executed.
 </p>

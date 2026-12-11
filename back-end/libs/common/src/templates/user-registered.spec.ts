@@ -9,6 +9,7 @@ import {
 import { Notification } from '@entities';
 
 jest.mock('@app/common/templates/layout', () => ({
+  emailBackendHeading: jest.fn((url) => (url ? `<BACKEND:${url}>` : '')),
   emailHeader: jest.fn((title, subtitle) => `<HEADER title="${title}" subtitle="${subtitle}">`),
   emailBody: jest.fn((content) => `<BODY>${content}</BODY>`),
   emailWarning: jest.fn((msg) => `<WARNING:${msg}>`),
@@ -266,5 +267,25 @@ describe('user-registered templates', () => {
     it('returns a non-empty string', () => {
       expect(emailGettingStarted().length).toBeGreaterThan(0);
     });
+  });
+});
+
+describe('user-registered backend heading', () => {
+  const n = (additionalData: Record<string, unknown>) =>
+    ({ additionalData: { network: 'testnet', transactionId: 'tx-1', username: 'a@b.com', ...additionalData } }) as unknown as import('@entities').Notification;
+
+  it('renders the backend heading when appUrl is set', () => {
+    expect(generateNotifyUserRegisteredContent(n({ appUrl: 'https://www.acmeprod.com' }))).toContain('<BACKEND:https://www.acmeprod.com>');
+  });
+
+  it('omits the backend heading when appUrl is not set', () => {
+    expect(generateNotifyUserRegisteredContent(n({}))).not.toContain('<BACKEND:');
+  });
+});
+
+describe('user-registered transactional backend heading', () => {
+  it('renders the backend heading inside the body', () => {
+    const result = generateUserRegisteredMessage({ url: 'https://www.acmeprod.com', tempPassword: 'pw', downloadUrl: 'https://example.com/dl' });
+    expect(result).toContain('<BACKEND:https://www.acmeprod.com>');
   });
 });

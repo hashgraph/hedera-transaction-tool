@@ -1,4 +1,5 @@
 import {
+  emailBackendHeading,
   emailBody,
   emailHeader,
   emailWarning,
@@ -38,7 +39,7 @@ export const generateApiKeyRevokedMessage = (additionalData: Record<string, unkn
 
   const content = `
     ${emailHeader("Report API Key Revoked", "Hedera Transaction Tool")}
-    ${emailBody(apiKeyRevokedEmailBody(explanation, cta))}
+    ${emailBody(`${emailBackendHeading(additionalData.appUrl)}${apiKeyRevokedEmailBody(explanation, cta)}`)}
   `;
 
   return emailWrapper(content);

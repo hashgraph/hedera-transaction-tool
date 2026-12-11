@@ -1,4 +1,4 @@
-import { renderTransactionEmailLayout } from '@app/common/templates/layout';
+import { emailBackendHeading, renderTransactionEmailLayout } from '@app/common/templates/layout';
 import { buildNetworkBreakdown } from '@app/common/templates/network';
 import { Notification } from '@entities';
 
@@ -55,6 +55,7 @@ ${breakdown ? `<p style="margin:0 0 16px;font-size:14px;line-height:24px;color:#
 </p>`;
 
   const bodyContent = `
+    ${emailBackendHeading(notifications[0].additionalData?.appUrl)}
     ${sections.join('')}
     ${cta}
   `;

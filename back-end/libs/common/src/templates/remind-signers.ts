@@ -1,5 +1,6 @@
 import { Notification } from '@entities';
 import {
+  emailBackendHeading,
   emailWarning,
   renderTransactionEmailLayout,
 } from '@app/common/templates/layout';
@@ -13,6 +14,7 @@ export const generateRemindSignersContent = (...notifications: Notification[]) =
   const breakdown = buildNetworkBreakdown(notifications);
 
   const intro = `
+${emailBackendHeading(notifications[0].additionalData?.appUrl)}
 <p style="margin:0 0 16px;font-size:15px;line-height:26px;color:#444444;">
   You still have <strong>${count}</strong> ${noun} waiting for your signature.
 </p>

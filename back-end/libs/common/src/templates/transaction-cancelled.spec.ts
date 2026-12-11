@@ -2,6 +2,7 @@ import { generateTransactionCancelledContent } from './transaction-cancelled';
 import { Notification } from '@entities';
 
 jest.mock('@app/common/templates/layout', () => ({
+  emailBackendHeading: jest.fn((url) => (url ? `<BACKEND:${url}>` : '')),
   emailWarning: jest.fn((msg) => `<WARNING:${msg}>`),
   renderTransactionEmailLayout: jest.fn((title, body) => `<LAYOUT title="${title}">${body}</LAYOUT>`),
   escapeHtml: jest.requireActual('@app/common/templates/layout').escapeHtml,
@@ -125,5 +126,18 @@ describe('transaction-cancelled templates', () => {
     it('handles missing additionalData gracefully', () => {
       expect(() => generateTransactionCancelledContent({} as Notification)).not.toThrow();
     });
+  });
+});
+
+describe('transaction-cancelled backend heading', () => {
+  const n = (additionalData: Record<string, unknown>) =>
+    ({ additionalData: { network: 'testnet', transactionId: 'tx-1', username: 'a@b.com', ...additionalData } }) as unknown as import('@entities').Notification;
+
+  it('renders the backend heading when appUrl is set', () => {
+    expect(generateTransactionCancelledContent(n({ appUrl: 'https://www.acmeprod.com' }))).toContain('<BACKEND:https://www.acmeprod.com>');
+  });
+
+  it('omits the backend heading when appUrl is not set', () => {
+    expect(generateTransactionCancelledContent(n({}))).not.toContain('<BACKEND:');
   });
 });

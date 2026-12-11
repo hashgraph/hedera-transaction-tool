@@ -5,6 +5,7 @@ import {
 import { Notification } from '@entities';
 
 jest.mock('@app/common/templates/layout', () => ({
+  emailBackendHeading: jest.fn((url) => (url ? `<BACKEND:${url}>` : '')),
   renderTransactionEmailLayout: jest.fn((title, body) => `<LAYOUT title="${title}">${body}</LAYOUT>`),
   escapeHtml: jest.requireActual('@app/common/templates/layout').escapeHtml,
 }));
@@ -216,5 +217,18 @@ describe('transaction-executed templates', () => {
     it('handles missing additionalData gracefully', () => {
       expect(() => generateTransactionExecutedContent({} as Notification)).not.toThrow();
     });
+  });
+});
+
+describe('transaction-executed backend heading', () => {
+  const n = (additionalData: Record<string, unknown>) =>
+    ({ additionalData: { network: 'testnet', transactionId: 'tx-1', username: 'a@b.com', ...additionalData } }) as unknown as import('@entities').Notification;
+
+  it('renders the backend heading when appUrl is set', () => {
+    expect(generateTransactionExecutedContent(n({ appUrl: 'https://www.acmeprod.com' }))).toContain('<BACKEND:https://www.acmeprod.com>');
+  });
+
+  it('omits the backend heading when appUrl is not set', () => {
+    expect(generateTransactionExecutedContent(n({}))).not.toContain('<BACKEND:');
   });
 });
