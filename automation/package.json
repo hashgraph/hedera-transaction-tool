@@ -77,7 +77,7 @@
     "tsx": "4.23.15",
     "typescript": "catalog:",
     "webpack": "5.113.0",
-    "webpack-cli": "7.3.1"
+    "webpack-cli": "7.3.2"
   },
   "engines": {
     "node": ">=26.14.0 <27"
