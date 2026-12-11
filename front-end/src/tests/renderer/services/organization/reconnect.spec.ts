@@ -45,7 +45,8 @@ vi.mock('@renderer/stores/storeUser', () => ({
     organizations: mockOrgs,
     personal: mockPersonal,
     getJwtToken: getAuthTokenMock,
-    refetchUserState: refetchUserStateMock
+    refetchUserState: refetchUserStateMock,
+    refetchOrganizationTokens: vi.fn(),
   }),
 }));
 
@@ -86,6 +87,127 @@ describe('reconnectOrganization', () => {
     mockPersonal = { isLoggedIn: false };
     localStorage.clear();
     vi.resetModules();
+  });
+
+  test('concurrent reconnects share one login (single-flight)', async () => {
+    mockOrgs.push({ id: '1', serverUrl: 'https://org', nickname: 'Org' });
+    mockPersonal = { isLoggedIn: true, id: 'u1', password: 'pw' };
+    getAuthTokenMock.mockReturnValue(null as unknown as string);
+    getOrganizationCredentialsMock.mockResolvedValue({ email: 'a@b.c', password: 'x' });
+    loginMock.mockResolvedValue({ jwtToken: 'jwt' });
+    const { reconnectOrganization } = await import('@renderer/services/organization/reconnect');
+    const state = await import('@renderer/stores/versionState');
+    performVersionCheckMock.mockImplementation(async (url: string) => {
+      state.setVersionDataForOrg(url, {
+        latestSupportedVersion: '1.0.0',
+        minimumSupportedVersion: '0.9.0',
+        updateUrl: null,
+      });
+    });
+
+    const results = await Promise.all([
+      reconnectOrganization('https://org'),
+      reconnectOrganization('https://org'),
+      reconnectOrganization('https://org'),
+    ]);
+
+    expect(results.every(r => r.success)).toBe(true);
+    expect(loginMock).toHaveBeenCalledTimes(1);
+
+    await reconnectOrganization('https://org');
+    expect(loginMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('a failed shared login is not cached and later reconnects log in again', async () => {
+    mockOrgs.push({ id: '1', serverUrl: 'https://org', nickname: 'Org' });
+    mockPersonal = { isLoggedIn: true, id: 'u1', password: 'pw' };
+    getAuthTokenMock.mockReturnValue(null as unknown as string);
+    getOrganizationCredentialsMock.mockResolvedValue({ email: 'a@b.c', password: 'x' });
+    loginMock.mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ jwtToken: 'jwt' });
+    const { reconnectOrganization } = await import('@renderer/services/organization/reconnect');
+    const state = await import('@renderer/stores/versionState');
+    performVersionCheckMock.mockImplementation(async (url: string) => {
+      state.setVersionDataForOrg(url, {
+        latestSupportedVersion: '1.0.0',
+        minimumSupportedVersion: '0.9.0',
+        updateUrl: null,
+      });
+    });
+
+    await expect(reconnectOrganization('https://org')).rejects.toThrow('boom');
+    await expect(reconnectOrganization('https://org')).resolves.toEqual({ success: true });
+    expect(loginMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not log in when a fresh token appeared while waiting to join', async () => {
+    mockOrgs.push({ id: '1', serverUrl: 'https://org', nickname: 'Org' });
+    mockPersonal = { isLoggedIn: true, id: 'u1', password: 'pw' };
+    // stale at the initial check, but a concurrent login stored a token by the recheck
+    getAuthTokenMock.mockReturnValueOnce(null as unknown as string).mockReturnValue('fresh');
+    const { reconnectOrganization } = await import('@renderer/services/organization/reconnect');
+    const state = await import('@renderer/stores/versionState');
+    performVersionCheckMock.mockImplementation(async (url: string) => {
+      state.setVersionDataForOrg(url, {
+        latestSupportedVersion: '1.0.0',
+        minimumSupportedVersion: '0.9.0',
+        updateUrl: null,
+      });
+    });
+
+    await expect(reconnectOrganization('https://org')).resolves.toEqual({ success: true });
+    expect(getOrganizationCredentialsMock).not.toHaveBeenCalled();
+    expect(loginMock).not.toHaveBeenCalled();
+  });
+
+  test('a different local user does not join another user\'s in-flight login', async () => {
+    mockOrgs.push({ id: '1', serverUrl: 'https://org', nickname: 'Org' });
+    getAuthTokenMock.mockReturnValue(null as unknown as string);
+    getOrganizationCredentialsMock.mockResolvedValue({ email: 'a@b.c', password: 'x' });
+    let release: (v: { jwtToken: string }) => void = () => {};
+    loginMock.mockReturnValueOnce(new Promise(resolve => (release = resolve)));
+    loginMock.mockResolvedValue({ jwtToken: 'jwt-2' });
+    const { reconnectOrganization } = await import('@renderer/services/organization/reconnect');
+    const state = await import('@renderer/stores/versionState');
+    performVersionCheckMock.mockImplementation(async (url: string) => {
+      state.setVersionDataForOrg(url, {
+        latestSupportedVersion: '1.0.0',
+        minimumSupportedVersion: '0.9.0',
+        updateUrl: null,
+      });
+    });
+
+    mockPersonal = { isLoggedIn: true, id: 'u1', password: 'pw' };
+    const first = reconnectOrganization('https://org');
+    await vi.waitFor(() => expect(loginMock).toHaveBeenCalledTimes(1));
+
+    mockPersonal = { isLoggedIn: true, id: 'u2', password: 'pw' };
+    const second = reconnectOrganization('https://org');
+    await vi.waitFor(() => expect(loginMock).toHaveBeenCalledTimes(2));
+
+    release({ jwtToken: 'jwt-1' });
+    await Promise.all([first, second]);
+  });
+
+  test('does not deadlock when a reconnect re-enters reconnect for the same org', async () => {
+    mockOrgs.push({ id: '1', serverUrl: 'https://org', nickname: 'Org' });
+    const { reconnectOrganization } = await import('@renderer/services/organization/reconnect');
+    const state = await import('@renderer/stores/versionState');
+    let reentered = false;
+    // refetchUserState hitting a 401 re-enters reconnect via the axios retry path
+    refetchUserStateMock.mockImplementationOnce(async () => {
+      reentered = true;
+      await reconnectOrganization('https://org');
+    });
+    performVersionCheckMock.mockImplementation(async (url: string) => {
+      state.setVersionDataForOrg(url, {
+        latestSupportedVersion: '1.0.0',
+        minimumSupportedVersion: '0.9.0',
+        updateUrl: null,
+      });
+    });
+
+    await expect(reconnectOrganization('https://org')).resolves.toEqual({ success: true });
+    expect(reentered).toBe(true);
   });
 
   test('returns success when version check passes and connects websocket', async () => {

@@ -29,6 +29,9 @@ import useNetworkStore from './storeNetwork';
 import useOrganizationConnection from './storeOrganizationConnection';
 import { AppCache } from '@renderer/caches/AppCache';
 import { reconnectOrganization } from '@renderer/services/organization';
+import { createLogger } from '@renderer/utils/logger';
+
+const logger = createLogger('renderer.store.user');
 
 const useUserStore = defineStore('user', () => {
   /* Stores */
@@ -198,6 +201,11 @@ const useUserStore = defineStore('user', () => {
     if (organization) {
       const connectionStatus = orgConnection.getConnectionStatus(organization.serverUrl);
       const disconnectReason = orgConnection.getDisconnectReason(organization.serverUrl);
+      logger.info('Selecting organization', {
+        organizationId: organization.id,
+        connectionStatus,
+        disconnectReason,
+      });
 
       // Prevent selecting organizations that are disconnected due to upgrade requirement
       if (connectionStatus === 'disconnected') {
@@ -209,8 +217,14 @@ const useUserStore = defineStore('user', () => {
           }
         }
 
-        await reconnectOrganization(organization.serverUrl);
+        const result = await reconnectOrganization(organization.serverUrl);
+        logger.info('Reconnect before selection finished', {
+          organizationId: organization.id,
+          result,
+        });
       }
+    } else {
+      logger.info('Selecting personal mode (no organization)');
     }
 
     selectedOrganization.value = await ush.getConnectedOrganization(organization, personal.value);
