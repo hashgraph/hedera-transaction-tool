@@ -7,8 +7,9 @@ import { type ITransactionFull, TransactionStatus } from '@shared/interfaces';
 import TransactionDetails from '@renderer/pages/TransactionDetails/TransactionDetails.vue';
 import { ToastManager } from '@renderer/utils/ToastManager.ts';
 import useWebsocketSubscription from '@renderer/composables/useWebsocketSubscription';
-import { getStatusFromCode, isLoggedInOrganization } from '@renderer/utils';
 import { getTransaction } from '@renderer/services/transactionService';
+import { getGroup } from '@renderer/services/transactionGroupsService';
+import { getStatusFromCode, isLoggedInOrganization } from '@renderer/utils';
 
 const toastManager = new ToastManager();
 
@@ -473,7 +474,16 @@ describe('TransactionDetails.vue review warnings', () => {
             name: null,
             description: null,
             threshold: 1,
-            members: [{ userId: 1, userKey: null, accepted: false, signature: null, note: 'bad idea', actionedAt: null }],
+            members: [
+              {
+                userId: 1,
+                userKey: null,
+                accepted: false,
+                signature: null,
+                note: 'bad idea',
+                actionedAt: null,
+              },
+            ],
           },
         ],
       }),
@@ -535,7 +545,16 @@ describe('TransactionDetails.vue review warnings', () => {
             name: null,
             description: null,
             threshold: 1,
-            members: [{ userId: 1, userKey: null, accepted: false, signature: null, note: null, actionedAt: null }],
+            members: [
+              {
+                userId: 1,
+                userKey: null,
+                accepted: false,
+                signature: null,
+                note: null,
+                actionedAt: null,
+              },
+            ],
           },
         ],
       }),
@@ -564,8 +583,22 @@ describe('TransactionDetails.vue review warnings', () => {
             description: null,
             threshold: 1,
             members: [
-              { userId: 1, userKey: null, accepted: false, signature: null, note: 'first note', actionedAt: null },
-              { userId: 2, userKey: null, accepted: false, signature: null, note: null, actionedAt: null },
+              {
+                userId: 1,
+                userKey: null,
+                accepted: false,
+                signature: null,
+                note: 'first note',
+                actionedAt: null,
+              },
+              {
+                userId: 2,
+                userKey: null,
+                accepted: false,
+                signature: null,
+                note: null,
+                actionedAt: null,
+              },
             ],
           },
           {
@@ -573,7 +606,16 @@ describe('TransactionDetails.vue review warnings', () => {
             name: null,
             description: null,
             threshold: 1,
-            members: [{ userId: 3, userKey: null, accepted: false, signature: null, note: 'second note', actionedAt: null }],
+            members: [
+              {
+                userId: 3,
+                userKey: null,
+                accepted: false,
+                signature: null,
+                note: 'second note',
+                actionedAt: null,
+              },
+            ],
           },
         ],
       }),
@@ -582,6 +624,82 @@ describe('TransactionDetails.vue review warnings', () => {
     const alert = wrapper.find('[role="alert"]');
     const items = alert.findAll('li').map(li => li.text());
     expect(items).toEqual(['User 1: first note', 'User 2', 'User 3: second note']);
+  });
+});
+
+describe('TransactionDetails.vue descriptions', () => {
+  const groupItem = (description: string) =>
+    ({ groupId: 5, group: { id: 5, description } }) as unknown as ITransactionFull['groupItem'];
+  const txField = (w: Awaited<ReturnType<typeof mountTransactionDetails>>) =>
+    w.find('[data-testid="p-description-field"]');
+  const groupField = (w: Awaited<ReturnType<typeof mountTransactionDetails>>) =>
+    w.find('[data-testid="p-group-description-field"]');
+
+  beforeEach(() => {
+    lookupMock.mockReset();
+    computeSignatureKeyMock.mockReset().mockResolvedValue(null);
+    toastManager.reset();
+    routerMock.previousTab = undefined;
+  });
+
+  test('shows nothing when neither the transaction nor a group has a description', async () => {
+    const wrapper = await mountTransactionDetails(makeOrgTransaction());
+
+    expect(txField(wrapper).exists()).toBe(false);
+    expect(groupField(wrapper).exists()).toBe(false);
+  });
+
+  test('shows the transaction description for an organization transaction outside a group', async () => {
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({ description: 'Pay vendor' }),
+    );
+
+    expect(txField(wrapper).text()).toBe('Pay vendor');
+    expect(groupField(wrapper).exists()).toBe(false);
+  });
+
+  test('shows only the group description when the transaction has none', async () => {
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({ groupItem: groupItem('Monthly payouts') }),
+    );
+
+    expect(groupField(wrapper).text()).toBe('Monthly payouts');
+    expect(txField(wrapper).exists()).toBe(false);
+  });
+
+  test('shows the group description above the transaction description when both exist', async () => {
+    const wrapper = await mountTransactionDetails(
+      makeOrgTransaction({ description: 'Pay vendor', groupItem: groupItem('Monthly payouts') }),
+    );
+
+    expect(txField(wrapper).text()).toBe('Pay vendor');
+    expect(groupField(wrapper).text()).toBe('Monthly payouts');
+    const html = wrapper.html();
+    expect(html.indexOf('p-group-description-field')).toBeLessThan(
+      html.indexOf('p-description-field'),
+    );
+  });
+
+  test('shows the descriptions for a local transaction in a group', async () => {
+    vi.mocked(isLoggedInOrganization).mockReturnValue(false);
+    vi.mocked(getTransaction).mockResolvedValue({
+      id: 'local-1',
+      body: '0102',
+      description: 'Local tx',
+      group_id: 3,
+      transaction_id: '0.0.101@123456.0001',
+      created_at: new Date().toISOString(),
+    } as never);
+    vi.mocked(getGroup).mockResolvedValue({ id: 3, description: 'Local group' } as never);
+
+    try {
+      const wrapper = await mountTransactionDetails(makeOrgTransaction());
+
+      expect(txField(wrapper).text()).toBe('Local tx');
+      expect(groupField(wrapper).text()).toBe('Local group');
+    } finally {
+      vi.mocked(isLoggedInOrganization).mockReturnValue(true);
+    }
   });
 });
 
@@ -603,9 +721,8 @@ describe('TransactionDetails.vue review warnings - flag gating', () => {
       return { ...actual, FEATURE_REVIEWER_ENABLED: false };
     });
 
-    const { default: TransactionDetailsFlagOff } = await import(
-      '@renderer/pages/TransactionDetails/TransactionDetails.vue'
-    );
+    const { default: TransactionDetailsFlagOff } =
+      await import('@renderer/pages/TransactionDetails/TransactionDetails.vue');
 
     lookupMock.mockResolvedValue(
       makeOrgTransaction({
@@ -616,7 +733,16 @@ describe('TransactionDetails.vue review warnings - flag gating', () => {
             name: null,
             description: null,
             threshold: 1,
-            members: [{ userId: 1, userKey: null, accepted: false, signature: null, note: 'bad idea', actionedAt: null }],
+            members: [
+              {
+                userId: 1,
+                userKey: null,
+                accepted: false,
+                signature: null,
+                note: 'bad idea',
+                actionedAt: null,
+              },
+            ],
           },
         ],
       }),
