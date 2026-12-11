@@ -526,6 +526,24 @@ describe('Services Local User Organization Credentials', () => {
       });
     });
 
+    test('Should clear the stored JWT token when null is passed', async () => {
+      prisma.organizationCredentials.findFirst.mockResolvedValue({
+        ...organizationCredentials,
+        jwtToken: 'stored-token',
+      });
+
+      await updateOrganizationCredentials('123', '321', undefined, undefined, null);
+
+      expect(prisma.organizationCredentials.update).toHaveBeenCalledWith({
+        where: { id: organizationCredentials.id },
+        data: {
+          email: organizationCredentials.email,
+          password: organizationCredentials.password,
+          jwtToken: null,
+        },
+      });
+    });
+
     test('Should update only email', async () => {
       const email = 'email';
 

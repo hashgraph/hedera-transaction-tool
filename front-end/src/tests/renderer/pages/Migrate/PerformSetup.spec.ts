@@ -184,7 +184,7 @@ describe('Migrate: perform setup step', () => {
         'personal-id',
         undefined,
         'newPass456',
-        undefined,
+        null,
         'personalPassword',
       );
       expect(mocks.user.selectOrganization).toHaveBeenCalledWith({ id: 'org-id' });
@@ -208,7 +208,7 @@ describe('Migrate: perform setup step', () => {
         'personal-id',
         undefined,
         'newPass456',
-        undefined,
+        null,
         undefined,
       );
     });
