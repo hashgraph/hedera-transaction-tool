@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
 import { KeyList, PublicKey } from '@hiero-ledger/sdk';
 
@@ -118,11 +118,6 @@ async function handleSaveGroup() {
   await redirectToPreviousTransactionsTab(router);
 }
 
-function descriptionUpdated() {
-  transactionGroup.description = groupDescription.value;
-  transactionGroup.setModified();
-}
-
 function handleSequentialChange(value: boolean) {
   transactionGroup.sequential = value;
   transactionGroup.setModified();
@@ -137,7 +132,7 @@ function handleDeleteAll() {
 }
 
 function handleConfirmDeleteAll() {
-  transactionGroup.clearGroup();
+  transactionGroup.removeAllGroupItems();
   showAreYouSure.value = false;
 }
 
@@ -245,6 +240,7 @@ function handleOnImportClick() {
 }
 
 async function handleOnFileChanged(e: Event) {
+  // An import replaces the whole group, so nothing from the previous one carries over.
   transactionGroup.clearGroup();
   const target = e.target as HTMLInputElement;
   selectedFile.value = target.files?.[0];
@@ -297,6 +293,22 @@ onBeforeRouteLeave(async to => {
 
   return true;
 });
+
+/* Watchers */
+// Sync every change (typing, CSV import, draft load) to the store, which the processor reads on submit.
+watch(groupDescription, value => {
+  if (value !== transactionGroup.description) {
+    transactionGroup.description = value;
+    transactionGroup.setModified();
+  }
+});
+// And back, so clearing the group (delete all, CSV re-import) also clears the field.
+watch(
+  () => transactionGroup.description,
+  value => {
+    groupDescription.value = value;
+  },
+);
 </script>
 <template>
   <div class="p-5">
@@ -323,7 +335,6 @@ onBeforeRouteLeave(async to => {
             >
             <AppInput
               v-model="groupDescription"
-              @update:modelValue="descriptionUpdated"
               filled
               placeholder="Enter Description"
               data-testid="input-transaction-group-description"
@@ -349,7 +360,10 @@ onBeforeRouteLeave(async to => {
               type="submit"
               class="ms-4"
               log-label="save-transaction-group"
-              :log-metadata="{ itemCount: transactionGroup.groupItems.length, groupId: route.query.id }"
+              :log-metadata="{
+                itemCount: transactionGroup.groupItems.length,
+                groupId: route.query.id,
+              }"
               >Save Group</AppButton
             >
             <AppButton
@@ -591,11 +605,7 @@ onBeforeRouteLeave(async to => {
           >
             Delete Group
           </AppButton>
-          <AppButton
-            color="primary"
-            data-testid="button-continue-editing"
-            type="submit"
-          >
+          <AppButton color="primary" data-testid="button-continue-editing" type="submit">
             Continue Editing
           </AppButton>
         </div>
