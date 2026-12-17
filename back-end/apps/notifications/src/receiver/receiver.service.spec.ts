@@ -2438,6 +2438,16 @@ describe('ReceiverService', () => {
       expect([...(inAppCall[2] as Set<number>)].sort()).toEqual([1, 3, 4]);
     });
 
+    it('still notifies the creator when the reviewer lists or their members are missing', async () => {
+      const noLists = await run(makeTx({ reviewerLists: undefined }), 2);
+      const noMembers = await run(makeTx({ reviewerLists: [{}] }), 2);
+
+      for (const { filterSpy } of [noLists, noMembers]) {
+        const inAppCall = filterSpy.mock.calls.filter(c => c[4] === 'inApp').pop()!;
+        expect([...(inAppCall[2] as Set<number>)]).toEqual([1]);
+      }
+    });
+
     it('does not notify required signers', async () => {
       const tx = makeTx({ requiredUserIds: [9], observers: [{ userId: 8 }] });
       const { filterSpy } = await run(tx, 2);
@@ -2568,17 +2578,32 @@ describe('ReceiverService', () => {
 
       it('merges the rejection receivers into the batch once the transaction has committed', async () => {
         const { ctx, handle } = setup([inReview()]);
+        // The batch already holds receivers for user 2 and one email address
+        ctx.inAppNotifications[2] = [{ id: 70 }];
+        ctx.emailNotifications['a@x.com'] = [{ id: 80 }];
         handle.mockImplementation(async (...args: any[]) => {
           args[5][2] = [{ id: 71 }];
-          args[6].push(71);
+          args[5][3] = [{ id: 72 }];
+          args[6].push(71, 72);
+          args[7]['a@x.com'] = [{ id: 81 }];
+          args[7]['b@x.com'] = [{ id: 82 }];
+          args[8].push(81, 82);
         });
 
         await service.processTransactionUpdateNotifications([
           { entityId: 10, additionalData: { rejectedByUserId: 2 } },
         ]);
 
-        expect(ctx.inAppNotifications).toEqual({ 2: [{ id: 71 }] });
-        expect(ctx.inAppReceiverIds).toEqual([71]);
+        expect(ctx.inAppNotifications).toEqual({
+          2: [{ id: 70 }, { id: 71 }],
+          3: [{ id: 72 }],
+        });
+        expect(ctx.inAppReceiverIds).toEqual([71, 72]);
+        expect(ctx.emailNotifications).toEqual({
+          'a@x.com': [{ id: 80 }, { id: 81 }],
+          'b@x.com': [{ id: 82 }],
+        });
+        expect(ctx.emailReceiverIds).toEqual([81, 82]);
       });
 
       it('publishes nothing for a rejection whose transaction rolled back', async () => {
@@ -2586,6 +2611,8 @@ describe('ReceiverService', () => {
         handle.mockImplementation(async (...args: any[]) => {
           args[5][2] = [{ id: 71 }];
           args[6].push(71);
+          args[7]['a@x.com'] = [{ id: 81 }];
+          args[8].push(81);
           throw new Error('commit failed');
         });
         const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -2596,6 +2623,8 @@ describe('ReceiverService', () => {
 
         expect(ctx.inAppNotifications).toEqual({});
         expect(ctx.inAppReceiverIds).toEqual([]);
+        expect(ctx.emailNotifications).toEqual({});
+        expect(ctx.emailReceiverIds).toEqual([]);
         errorSpy.mockRestore();
       });
 
