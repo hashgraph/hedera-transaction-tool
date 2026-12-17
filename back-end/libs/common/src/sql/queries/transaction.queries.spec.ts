@@ -877,6 +877,45 @@ describe('getTransactionNodesForUser - Integration', () => {
     });
   });
 
+  describe('getTransactionGroupItemsQuery - access', () => {
+    it('should return the items of a group to a user whose only role is reviewer', async () => {
+      const creator = await createTestUserWithKeys(dataSource);
+      const reviewer = await createTestUserWithKeys(dataSource);
+      const outsider = await createTestUserWithKeys(dataSource);
+      const group = await createTestTransactionGroup(dataSource);
+      const transaction = await createTestTransaction(dataSource, creator, {
+        status: TransactionStatus.READY_FOR_REVIEW,
+        groupId: group.id,
+        seq: 0,
+      });
+      const list = await createTestReviewerList(dataSource, transaction, { threshold: 1 });
+      await createTestReviewerListMember(dataSource, list, reviewer, { accepted: null });
+
+      const asReviewer = getTransactionGroupItemsQuery(sqlBuilder, group.id, reviewer);
+      expect(await dataSource.query(asReviewer.text, asReviewer.values)).toHaveLength(1);
+
+      // A user with no role on any transaction in the group still sees nothing
+      const asOutsider = getTransactionGroupItemsQuery(sqlBuilder, group.id, outsider);
+      expect(await dataSource.query(asOutsider.text, asOutsider.values)).toHaveLength(0);
+    });
+
+    it('should keep returning the items to a reviewer who has already reviewed', async () => {
+      const creator = await createTestUserWithKeys(dataSource);
+      const reviewer = await createTestUserWithKeys(dataSource);
+      const group = await createTestTransactionGroup(dataSource);
+      const transaction = await createTestTransaction(dataSource, creator, {
+        status: TransactionStatus.READY_FOR_REVIEW,
+        groupId: group.id,
+        seq: 0,
+      });
+      const list = await createTestReviewerList(dataSource, transaction, { threshold: 1 });
+      await createTestReviewerListMember(dataSource, list, reviewer, { accepted: true });
+
+      const query = getTransactionGroupItemsQuery(sqlBuilder, group.id, reviewer);
+      expect(await dataSource.query(query.text, query.values)).toHaveLength(1);
+    });
+  });
+
   describe('getTransactionGroupItemsQuery - has_rejection', () => {
     it('should report no rejection when there are no reviewer lists', async () => {
       const user = await createTestUserWithKeys(dataSource);
