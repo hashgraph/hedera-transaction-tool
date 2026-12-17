@@ -222,6 +222,18 @@ const makeOrgTransaction = (overrides: Partial<ITransactionFull> = {}): ITransac
     ...overrides,
   }) as ITransactionFull;
 
+// Children that need stores or utils this spec doesn't mock stay stubbed in every mount
+const pageStubs = {
+  TransactionDetailsHeader: true,
+  TransactionDetailsStatusStepper: true,
+  SignatureStatus: true,
+  UsersGroup: true,
+  ExpiringBadge: true,
+  AppLoader: true,
+  DateTimeString: true,
+  TransactionId: true,
+};
+
 const mountTransactionDetails = async (orgTransaction: ITransactionFull) => {
   lookupMock.mockResolvedValue(orgTransaction);
 
@@ -230,16 +242,7 @@ const mountTransactionDetails = async (orgTransaction: ITransactionFull) => {
       provide: {
         [ToastManager.injectKey]: toastManager,
       },
-      stubs: {
-        TransactionDetailsHeader: true,
-        TransactionDetailsStatusStepper: true,
-        SignatureStatus: true,
-        UsersGroup: true,
-        ExpiringBadge: true,
-        AppLoader: true,
-        DateTimeString: true,
-        TransactionId: true,
-      },
+      stubs: pageStubs,
     },
   });
 
@@ -384,7 +387,7 @@ describe('TransactionDetails.vue review warnings', () => {
       mount(TransactionDetails, {
         global: {
           provide: { [ToastManager.injectKey]: toastManager },
-          stubs: { TransactionDetailsHeader: true, AppLoader: true },
+          stubs: pageStubs,
         },
       });
       await flushPromises();
@@ -430,7 +433,7 @@ describe('TransactionDetails.vue review warnings', () => {
       mount(TransactionDetails, {
         global: {
           provide: { [ToastManager.injectKey]: toastManager },
-          stubs: { TransactionDetailsHeader: true, AppLoader: true },
+          stubs: pageStubs,
         },
       });
 
