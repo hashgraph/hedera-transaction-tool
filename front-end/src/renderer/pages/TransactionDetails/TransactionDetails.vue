@@ -431,6 +431,34 @@ async function refetchOnNotif(): Promise<void> {
   }
 }
 
+// A reviewer rejection counts as seen once its transaction is on screen. This is a watcher, not
+// part of fetchTransaction like the sign indicator above, because the rejection can arrive
+// while the page is already open. The refresh ping that refetches the transaction and the
+// notification row that reaches the store are separate messages, so a fetch-time check can run
+// before the row exists and miss it. Watching the store catches the row whenever it lands.
+const rejectionNotificationIds = computed(() =>
+  notifications.currentOrganizationNotifications
+    .filter(
+      (n: INotificationReceiver) =>
+        n.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED &&
+        n.notification.entityId === Number(formattedId.value),
+    )
+    .map(n => n.id),
+);
+
+watch(
+  rejectionNotificationIds,
+  async ids => {
+    if (ids.length === 0 || !isLoggedInOrganization(user.selectedOrganization)) return;
+    try {
+      await notifications.markAsReadIds(ids);
+    } catch (error) {
+      logger.error('Failed to mark rejection notifications as read', { error });
+    }
+  },
+  { immediate: true },
+);
+
 /* Hooks */
 onBeforeMount(async () => {
   const id = formattedId.value;

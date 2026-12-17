@@ -257,7 +257,50 @@ describe('Transactions.vue', () => {
       }
     });
 
-    test('Drafts and In Progress never show a badge', () => {
+    const rejection = (extra: Record<string, unknown> = {}, network = 'testnet') => ({
+      notification: {
+        type: 'TRANSACTION_INDICATOR_REJECTED',
+        additionalData: { network, ...extra },
+      },
+    });
+
+    test('a rejection with a pending review badges Ready for Review only', () => {
+      mocks.userStore.selectedOrganization = { serverUrl: ORG_URL };
+      mocks.notificationsStore.notifications = {
+        [ORG_URL]: [rejection({ reviewPending: true }), rejection({ reviewPending: true })],
+      };
+
+      const wrapper = mountTransactions();
+
+      expect(badgeFor(wrapper, 'Ready for Review')).toBe('2');
+      expect(badgeFor(wrapper, 'In Progress')).toBeNull();
+    });
+
+    test('a rejection without a pending review badges In Progress only', () => {
+      mocks.userStore.selectedOrganization = { serverUrl: ORG_URL };
+      mocks.notificationsStore.notifications = {
+        [ORG_URL]: [rejection(), rejection({ reviewPending: false }), rejection({}, 'mainnet')],
+      };
+
+      const wrapper = mountTransactions();
+
+      expect(badgeFor(wrapper, 'In Progress')).toBe('2');
+      expect(badgeFor(wrapper, 'Ready for Review')).toBeNull();
+      for (const other of ['Drafts', 'Ready to Sign', 'Ready for Execution', 'History']) {
+        expect(badgeFor(wrapper, other)).toBeNull();
+      }
+    });
+
+    test('a pending-review rejection adds to the review indicators on Ready for Review', () => {
+      mocks.userStore.selectedOrganization = { serverUrl: ORG_URL };
+      mocks.notificationsStore.notifications = {
+        [ORG_URL]: [indicator('TRANSACTION_INDICATOR_REVIEW'), rejection({ reviewPending: true })],
+      };
+
+      expect(badgeFor(mountTransactions(), 'Ready for Review')).toBe('2');
+    });
+
+    test('Drafts and In Progress show no badge without a rejection', () => {
       mocks.userStore.selectedOrganization = { serverUrl: ORG_URL };
       mocks.notificationsStore.notifications = {
         [ORG_URL]: tabIndicators.flatMap(([, types]) => types.map(type => indicator(type))),

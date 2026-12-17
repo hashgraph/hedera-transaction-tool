@@ -345,6 +345,44 @@ describe('TransactionDetails.vue review warnings', () => {
     ).toBeNull();
   });
 
+  describe('reviewer rejection notifications', () => {
+    const rejection = (id: number, entityId: number) => ({
+      id,
+      notification: { type: 'TRANSACTION_INDICATOR_REJECTED', entityId },
+    });
+
+    beforeEach(() => {
+      notificationsStore.markAsReadIds.mockClear();
+      notificationsStore.currentOrganizationNotifications = [];
+    });
+
+    test('marks this transaction\'s rejection notifications read when it is opened', async () => {
+      notificationsStore.currentOrganizationNotifications = [
+        rejection(7, 101),
+        rejection(8, 999),
+        { id: 9, notification: { type: 'TRANSACTION_INDICATOR_REVIEW', entityId: 101 } },
+      ];
+
+      await mountTransactionDetails(
+        makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }),
+      );
+
+      expect(notificationsStore.markAsReadIds).toHaveBeenCalledWith([7]);
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalledWith(expect.arrayContaining([8]));
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalledWith(expect.arrayContaining([9]));
+    });
+
+    test('does not call markAsReadIds when there is no rejection for this transaction', async () => {
+      notificationsStore.currentOrganizationNotifications = [rejection(8, 999)];
+
+      await mountTransactionDetails(
+        makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }),
+      );
+
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+    });
+  });
+
   test('shows no banner when there is no rejection and the transaction is not pending review', async () => {
     const wrapper = await mountTransactionDetails(
       makeOrgTransaction({ status: TransactionStatus.WAITING_FOR_SIGNATURES, reviewerLists: [] }),
