@@ -10,10 +10,12 @@ const props = withDefaults(
     limit?: number;
     rows?: number;
     autoExpand?: boolean;
+    minRows?: number;
     maxRows?: number;
   }>(),
   {
     rows: 4,
+    minRows: 1,
     maxRows: 3,
   },
 );
@@ -55,7 +57,7 @@ const resizeToContent = () => {
     ? parseFloat(lineHeight)
     : parseFloat(lineHeight) * parseFloat(fontSize);
   const contentHeight = el.scrollHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
-  const rowCount = Math.max(1, Math.round(contentHeight / lineHeightPx));
+  const rowCount = Math.max(props.minRows, Math.round(contentHeight / lineHeightPx));
 
   el.rows = Math.min(rowCount, props.maxRows);
   // Only content that still overflows the clamped max needs to scroll internally.

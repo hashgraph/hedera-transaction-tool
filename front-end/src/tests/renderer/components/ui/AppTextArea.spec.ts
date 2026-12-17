@@ -93,6 +93,15 @@ describe('AppTextArea', () => {
     expect(el.style.overflowY).toBe('');
   });
 
+  test('autoExpand: minRows is the floor when the content needs fewer rows', async () => {
+    const wrapper = mount(AppTextArea, { props: { autoExpand: true, minRows: 2 } });
+    const el = wrapper.find('textarea').element;
+    mockLayout(el, { lineHeight: '28px', scrollHeight: 38 });
+
+    await wrapper.find('textarea').setValue('short');
+    expect(Number(el.rows)).toBe(2);
+  });
+
   test('autoExpand: grows to 2 rows when content needs a 2nd line', async () => {
     const wrapper = mount(AppTextArea, { props: { rows: 1, autoExpand: true } });
     const el = wrapper.find('textarea').element;
