@@ -2386,6 +2386,7 @@ describe('ReceiverService', () => {
         transactionId: '0.0.1@1',
         mirrorNetwork: 'testnet',
         creatorKey: { userId: 1 },
+        status: TransactionStatus.READY_FOR_REVIEW,
         // 2 rejected; 3 has not acted yet; 4 already accepted
         reviewerLists: [
           { members: [{ userId: 2, actionedAt: new Date() }, { userId: 3, actionedAt: null }] },
@@ -2486,6 +2487,19 @@ describe('ReceiverService', () => {
       expect(usersWhere(true)).toEqual([3]);
       // The creator and the reviewer who already accepted
       expect(usersWhere(false)).toEqual([1, 4]);
+    });
+
+    it('marks nobody review-pending once the transaction has left review', async () => {
+      // A queued rejection can be consumed after another reviewer's accept moved it on
+      await run(makeTx({ status: TransactionStatus.WAITING_FOR_SIGNATURES }), 2);
+
+      const receivers = em.save.mock.calls
+        .filter(c => c[0] === NotificationReceiver)
+        .flatMap(c => c[1] as any[])
+        .filter(r => r.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED);
+
+      expect(receivers.map(r => r.userId).sort()).toEqual([1, 3, 4]);
+      expect(receivers.every(r => r.notification.additionalData.reviewPending !== true)).toBe(true);
     });
 
     it('applies in-app and email preferences independently', async () => {

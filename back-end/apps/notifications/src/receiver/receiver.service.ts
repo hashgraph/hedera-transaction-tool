@@ -1017,7 +1017,13 @@ export class ReceiverService {
     const reviewerUserIds = members.map(m => m.userId);
     // Reviewers who still have a review to do see the transaction under Ready for Review; for
     // everyone else it is under In Progress, so the client needs to know which tab to badge
-    const pendingReviewerIds = new Set(members.filter(m => !m.actionedAt).map(m => m.userId));
+    // Once the transaction has left review (a queued rejection can be consumed after another
+    // reviewer's accept moved it on), leftover unactioned members have nothing left to review
+    const pendingReviewerIds = new Set(
+      transaction.status === TransactionStatus.READY_FOR_REVIEW
+        ? members.filter(m => !m.actionedAt).map(m => m.userId)
+        : [],
+    );
     const additionalData = this.buildAdditionalData(transaction);
 
     const inAppCandidates = new Set(
