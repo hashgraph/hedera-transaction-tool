@@ -143,7 +143,7 @@ export class ReceiverService {
         where: { transactionId },
       }),
       this.entityManager.find(TransactionReviewerListMember, {
-        select: { id: true, userId: true, list: { id: true, transactionId: true } },
+        select: { id: true, userId: true, actionedAt: true, list: { id: true, transactionId: true } },
         relations: { list: true },
         where: { list: { transactionId } },
       }),
@@ -996,6 +996,81 @@ export class ReceiverService {
     this.collectEmailNotifications(emailReceivers, [], emailNotifications, emailReceiverIds, cache);
   }
 
+  /**
+   * A reviewer rejected the transaction. Everyone on the reviewer lists (except whoever rejected)
+   * plus the creator get the in-app indicator; only the creator is emailed. Required signers
+   * were never notified about the transaction while it was in review, so they are not included.
+   */
+  private async handleReviewerRejectionNotifications(
+    entityManager: EntityManager,
+    transaction: Transaction,
+    rejectedByUserId: number | undefined,
+    emailsDisabled: boolean,
+    cache: Map<number, User>,
+    inAppNotifications: { [userId: number]: NotificationReceiver[] },
+    inAppReceiverIds: number[],
+    emailNotifications: { [email: string]: Notification[] },
+    emailReceiverIds: number[],
+  ): Promise<void> {
+    const creatorId = transaction.creatorKey.userId;
+    const members = transaction.reviewerLists?.flatMap(l => l.members ?? []) ?? [];
+    const reviewerUserIds = members.map(m => m.userId);
+    // Reviewers who still have a review to do see the transaction under Ready for Review; for
+    // everyone else it is under In Progress, so the client needs to know which tab to badge
+    const pendingReviewerIds = new Set(members.filter(m => !m.actionedAt).map(m => m.userId));
+    const additionalData = this.buildAdditionalData(transaction);
+
+    const inAppCandidates = new Set(
+      [creatorId, ...reviewerUserIds].filter(id => id && id !== rejectedByUserId),
+    );
+    const inAppUserIds = await this.filterReceiversByPreferenceForType(
+      entityManager,
+      NotificationType.TRANSACTION_INDICATOR_REJECTED,
+      inAppCandidates,
+      cache,
+      'inApp',
+    );
+
+    for (const reviewPending of [true, false]) {
+      const userIds = inAppUserIds.filter(id => pendingReviewerIds.has(id) === reviewPending);
+      if (userIds.length === 0) continue;
+
+      const notification = await entityManager.save(Notification, {
+        type: NotificationType.TRANSACTION_INDICATOR_REJECTED,
+        entityId: transaction.id,
+        notificationReceivers: [],
+        additionalData: reviewPending ? { ...additionalData, reviewPending } : additionalData,
+      });
+      const receivers = await this.createNotificationReceivers(entityManager, notification, userIds);
+      this.collectInAppNotifications(receivers, [], inAppNotifications, inAppReceiverIds);
+    }
+
+    // Email goes to the creator only, unless they rejected it themselves
+    if (emailsDisabled || !creatorId || creatorId === rejectedByUserId) return;
+
+    const emailUserIds = await this.filterReceiversByPreferenceForType(
+      entityManager,
+      NotificationType.TRANSACTION_REVIEWER_REJECTION,
+      new Set([creatorId]),
+      cache,
+      'email',
+    );
+    if (emailUserIds.length === 0) return;
+
+    const emailNotification = await entityManager.save(Notification, {
+      type: NotificationType.TRANSACTION_REVIEWER_REJECTION,
+      entityId: transaction.id,
+      notificationReceivers: [],
+      additionalData,
+    });
+    const emailReceivers = await this.createNotificationReceivers(
+      entityManager,
+      emailNotification,
+      emailUserIds,
+    );
+    this.collectEmailNotifications(emailReceivers, [], emailNotifications, emailReceiverIds, cache);
+  }
+
   // --- Event Preparation ----------------------------------------------
 
   private async prepareEventContext(events: NotificationEventDto[], withDeleted = false) {
@@ -1405,9 +1480,13 @@ export class ReceiverService {
         participants,
       );
       const groupId = transaction.groupItem?.groupId;
-      receiverIds.forEach(id => {
-        this.addAffectedUser(affectedUsers, id, transactionId, groupId);
-      });
+      // While in review, everyone involved needs the refresh (signers can open a transaction that
+      // is still up for review), not only the reviewers who still have something to do
+      const pingIds =
+        transaction.status === TransactionStatus.READY_FOR_REVIEW
+          ? participants.participants
+          : receiverIds;
+      pingIds.forEach(id => this.addAffectedUser(affectedUsers, id, transactionId, groupId));
 
       // A cached account or node changed, so the required signers may have too:
       // notify added signers and clear removed ones
@@ -1435,6 +1514,31 @@ export class ReceiverService {
           });
         } catch (error) {
           console.error(`Error syncing signer notifications for transaction ${transactionId}:`, error);
+        }
+      }
+
+      // A reviewer rejected the transaction, which leaves its status unchanged. Notify the creator
+      // and the other reviewers; the ping above already refreshes everyone involved.
+      if (typeof additionalData?.rejectedByUserId === 'number') {
+        const rejectedByUserId = additionalData.rejectedByUserId;
+        // One failing transaction must not take down the rest of the batch. Its own rows roll back
+        // with the transaction, so nothing partial is left behind.
+        try {
+          await this.entityManager.transaction(async entityManager => {
+            await this.handleReviewerRejectionNotifications(
+              entityManager,
+              transaction,
+              rejectedByUserId,
+              !!emailsDisabled,
+              cache,
+              inAppNotifications,
+              inAppReceiverIds,
+              emailNotifications,
+              emailReceiverIds,
+            );
+          });
+        } catch (error) {
+          console.error(`Error processing reviewer rejection for transaction ${transactionId}:`, error);
         }
       }
     }

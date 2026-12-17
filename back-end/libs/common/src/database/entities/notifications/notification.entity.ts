@@ -23,6 +23,7 @@ export enum NotificationType {
   TRANSACTION_READY_FOR_REVIEW = 'TRANSACTION_READY_FOR_REVIEW',
   TRANSACTION_INDICATOR_REVIEW = 'TRANSACTION_INDICATOR_REVIEW',
   TRANSACTION_REVIEWER_REJECTION = 'TRANSACTION_REVIEWER_REJECTION',
+  TRANSACTION_INDICATOR_REJECTED = 'TRANSACTION_INDICATOR_REJECTED',
   TRANSACTION_INDICATOR_SIGN = 'TRANSACTION_INDICATOR_SIGN',
   TRANSACTION_INDICATOR_EXECUTABLE = 'TRANSACTION_INDICATOR_EXECUTABLE',
   TRANSACTION_INDICATOR_EXECUTED = 'TRANSACTION_INDICATOR_EXECUTED',
@@ -67,6 +68,10 @@ export const NOTIFICATION_CHANNELS: Record<NotificationType, {
     inApp: true,
   },
   [NotificationType.TRANSACTION_INDICATOR_ARCHIVED]: {
+    email: false,
+    inApp: true,
+  },
+  [NotificationType.TRANSACTION_INDICATOR_REJECTED]: {
     email: false,
     inApp: true,
   },
@@ -120,9 +125,10 @@ export const NOTIFICATION_CHANNELS: Record<NotificationType, {
     inApp: false,
   },
 
+  // Email to the creator; the in-app counterpart is TRANSACTION_INDICATOR_REJECTED
   [NotificationType.TRANSACTION_REVIEWER_REJECTION]: {
-    email: false,
-    inApp: true,
+    email: true,
+    inApp: false,
   },
 };
 
