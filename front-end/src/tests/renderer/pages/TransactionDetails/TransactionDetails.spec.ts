@@ -424,6 +424,30 @@ describe('TransactionDetails.vue review warnings', () => {
       userStore.selectedOrganization.serverUrl = 'https://org.example.com';
     });
 
+    test('keeps a load that finishes after an organization switch tied to its own organization', async () => {
+      let finishLoad!: (tx: ITransactionFull) => void;
+      lookupMock.mockReturnValue(new Promise<ITransactionFull>(resolve => (finishLoad = resolve)));
+      mount(TransactionDetails, {
+        global: {
+          provide: { [ToastManager.injectKey]: toastManager },
+          stubs: { TransactionDetailsHeader: true, AppLoader: true },
+        },
+      });
+
+      // The selection moves to another organization while the lookup is still pending
+      userStore.selectedOrganization = {
+        ...userStore.selectedOrganization,
+        serverUrl: 'https://other.example.com',
+      };
+      notificationsStore.currentOrganizationNotifications = [rejection(7, 101)];
+      finishLoad(makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }));
+      await flushPromises();
+
+      expect(lookupMock).toHaveBeenCalledWith(101, 'https://org.example.com');
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+      userStore.selectedOrganization.serverUrl = 'https://org.example.com';
+    });
+
     test('does not call markAsReadIds when there is no rejection for this transaction', async () => {
       notificationsStore.currentOrganizationNotifications = [rejection(8, 999)];
 

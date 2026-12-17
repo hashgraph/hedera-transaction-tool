@@ -325,12 +325,17 @@ async function fetchTransaction() {
   // Captured before any lookup so a failed refetch can still report the id from a prior load
   const previousSdkTransactionId =
     orgTransaction.value?.transactionId || localTransaction.value?.transaction_id;
+  // The organization this load belongs to, read before any await: the selection can change while
+  // the requests are pending, and the result must stay tied to the organization it came from
+  const sourceServerUrl = isLoggedInOrganization(user.selectedOrganization)
+    ? user.selectedOrganization.serverUrl
+    : null;
   let transactionBytes: Uint8Array;
   try {
-    if (isLoggedInOrganization(user.selectedOrganization) && !isNaN(Number(id))) {
+    if (sourceServerUrl !== null && !isNaN(Number(id))) {
       orgTransaction.value = await appCache.backendTransaction.lookup(
         Number(id),
-        user.selectedOrganization?.serverUrl || '',
+        sourceServerUrl,
       );
       transactionBytes = hexToUint8Array(orgTransaction.value.transactionBytes);
 
@@ -341,14 +346,12 @@ async function fetchTransaction() {
           groupDescription.value = groupItem.group.description;
         } else if (groupItem.groupId) {
           // Backwards compatibility for older organization servers where groupItem.group is not populated
-          if (user.selectedOrganization?.serverUrl) {
-            const orgGroup = await getTransactionGroupById(
-              user.selectedOrganization?.serverUrl,
-              groupItem.groupId,
-              false,
-            );
-            groupDescription.value = orgGroup.description;
-          }
+          const orgGroup = await getTransactionGroupById(
+            sourceServerUrl,
+            groupItem.groupId,
+            false,
+          );
+          groupDescription.value = orgGroup.description;
         }
       }
     } else {
@@ -378,11 +381,8 @@ async function fetchTransaction() {
     return;
   }
 
-  if (isLoggedInOrganization(user.selectedOrganization) && !isNaN(Number(id))) {
-    shownTransaction.value = {
-      id: Number(id),
-      serverUrl: user.selectedOrganization.serverUrl,
-    };
+  if (sourceServerUrl !== null && !isNaN(Number(id))) {
+    shownTransaction.value = { id: Number(id), serverUrl: sourceServerUrl };
   }
 
   const notificationIds = notifications.currentOrganizationNotifications
