@@ -436,14 +436,18 @@ async function refetchOnNotif(): Promise<void> {
 // while the page is already open. The refresh ping that refetches the transaction and the
 // notification row that reaches the store are separate messages, so a fetch-time check can run
 // before the row exists and miss it. Watching the store catches the row whenever it lands.
+// Only once this transaction has loaded: if the initial load fails the user is redirected without
+// ever seeing it, so the notification must stay unread.
 const rejectionNotificationIds = computed(() =>
-  notifications.currentOrganizationNotifications
-    .filter(
-      (n: INotificationReceiver) =>
-        n.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED &&
-        n.notification.entityId === Number(formattedId.value),
-    )
-    .map(n => n.id),
+  orgTransaction.value?.id === Number(formattedId.value)
+    ? notifications.currentOrganizationNotifications
+        .filter(
+          (n: INotificationReceiver) =>
+            n.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED &&
+            n.notification.entityId === Number(formattedId.value),
+        )
+        .map(n => n.id)
+    : [],
 );
 
 watch(

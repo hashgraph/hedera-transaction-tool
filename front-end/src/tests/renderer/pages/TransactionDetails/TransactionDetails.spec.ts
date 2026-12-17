@@ -372,6 +372,21 @@ describe('TransactionDetails.vue review warnings', () => {
       expect(notificationsStore.markAsReadIds).not.toHaveBeenCalledWith(expect.arrayContaining([9]));
     });
 
+    test('leaves the rejection unread when the transaction fails to load', async () => {
+      notificationsStore.currentOrganizationNotifications = [rejection(7, 101)];
+      lookupMock.mockRejectedValue(new Error('network blip'));
+
+      mount(TransactionDetails, {
+        global: {
+          provide: { [ToastManager.injectKey]: toastManager },
+          stubs: { TransactionDetailsHeader: true, AppLoader: true },
+        },
+      });
+      await flushPromises();
+
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+    });
+
     test('does not call markAsReadIds when there is no rejection for this transaction', async () => {
       notificationsStore.currentOrganizationNotifications = [rejection(8, 999)];
 
