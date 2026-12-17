@@ -1523,6 +1523,12 @@ export class ReceiverService {
         const rejectedByUserId = additionalData.rejectedByUserId;
         // One failing transaction must not take down the rest of the batch. Its own rows roll back
         // with the transaction, so nothing partial is left behind.
+        // Receivers are collected into local buffers and only merged into the batch once the
+        // transaction has committed, so a rollback never publishes ids of rows that don't exist.
+        const rejectionInApp: { [userId: number]: NotificationReceiver[] } = {};
+        const rejectionInAppIds: number[] = [];
+        const rejectionEmails: { [email: string]: Notification[] } = {};
+        const rejectionEmailIds: number[] = [];
         try {
           await this.entityManager.transaction(async entityManager => {
             await this.handleReviewerRejectionNotifications(
@@ -1531,12 +1537,20 @@ export class ReceiverService {
               rejectedByUserId,
               !!emailsDisabled,
               cache,
-              inAppNotifications,
-              inAppReceiverIds,
-              emailNotifications,
-              emailReceiverIds,
+              rejectionInApp,
+              rejectionInAppIds,
+              rejectionEmails,
+              rejectionEmailIds,
             );
           });
+          for (const [userId, receivers] of Object.entries(rejectionInApp)) {
+            (inAppNotifications[Number(userId)] ??= []).push(...receivers);
+          }
+          inAppReceiverIds.push(...rejectionInAppIds);
+          for (const [email, notifications] of Object.entries(rejectionEmails)) {
+            (emailNotifications[email] ??= []).push(...notifications);
+          }
+          emailReceiverIds.push(...rejectionEmailIds);
         } catch (error) {
           console.error(`Error processing reviewer rejection for transaction ${transactionId}:`, error);
         }

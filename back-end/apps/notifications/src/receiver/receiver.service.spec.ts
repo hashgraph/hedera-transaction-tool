@@ -2566,6 +2566,39 @@ describe('ReceiverService', () => {
         );
       });
 
+      it('merges the rejection receivers into the batch once the transaction has committed', async () => {
+        const { ctx, handle } = setup([inReview()]);
+        handle.mockImplementation(async (...args: any[]) => {
+          args[5][2] = [{ id: 71 }];
+          args[6].push(71);
+        });
+
+        await service.processTransactionUpdateNotifications([
+          { entityId: 10, additionalData: { rejectedByUserId: 2 } },
+        ]);
+
+        expect(ctx.inAppNotifications).toEqual({ 2: [{ id: 71 }] });
+        expect(ctx.inAppReceiverIds).toEqual([71]);
+      });
+
+      it('publishes nothing for a rejection whose transaction rolled back', async () => {
+        const { ctx, handle } = setup([inReview()]);
+        handle.mockImplementation(async (...args: any[]) => {
+          args[5][2] = [{ id: 71 }];
+          args[6].push(71);
+          throw new Error('commit failed');
+        });
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await service.processTransactionUpdateNotifications([
+          { entityId: 10, additionalData: { rejectedByUserId: 2 } },
+        ]);
+
+        expect(ctx.inAppNotifications).toEqual({});
+        expect(ctx.inAppReceiverIds).toEqual([]);
+        errorSpy.mockRestore();
+      });
+
       it('creates no rejection notifications for a plain update', async () => {
         const { handle, sendNotify } = setup([inReview()]);
 
