@@ -8,7 +8,7 @@ and is at your own risk.
 # Prerequisites
 
 - [**Node.js**](https://nodejs.org/en/download/package-manager)
-  - Required version: `>= 26.14.0 <27`
+  - Required version: `>= 26.15.1 <27`
   - Verify installation:
 
     ```bash
