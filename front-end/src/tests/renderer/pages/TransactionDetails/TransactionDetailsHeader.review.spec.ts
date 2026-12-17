@@ -39,8 +39,6 @@ vi.mock('@renderer/stores/storeContacts', () => ({
 vi.mock('@renderer/stores/storeNextTransactionV2.ts', () => ({
   default: vi.fn(() => nextStore),
 }));
-const claimMock = vi.hoisted(() => ({ getStoredClaim: vi.fn() }));
-vi.mock('@renderer/services/claimService', () => claimMock);
 vi.mock('@renderer/services/organization', () => ({
   getUserShouldApprove: vi.fn().mockResolvedValue(false),
 }));
@@ -334,7 +332,6 @@ describe('TransactionDetailsHeader.vue review actions', () => {
       nextStore.hasNext = false;
       nextStore.currentCollection = null;
       nextStore.currentIndex = -1;
-      claimMock.getStoredClaim.mockReset().mockResolvedValue(undefined);
     });
 
     const finishReview = async (reviewed: boolean) => {
@@ -345,9 +342,12 @@ describe('TransactionDetailsHeader.vue review actions', () => {
       return wrapper;
     };
 
-    // The Accept dropdown persists its choice as a claim, which the header reads on review
-    const chooseNext = (goToNext: boolean) =>
-      claimMock.getStoredClaim.mockResolvedValue(goToNext.toString());
+    // The Accept dropdown reports its choice as soon as it changes, before it is persisted
+    const chooseNext = (wrapper: ReturnType<typeof mountHeader>, goToNext: boolean) =>
+      wrapper
+        .findAllComponents({ name: 'SplitSignButtonDropdown' })
+        .find(c => c.props('claimKey') === 'go_next_after_review')!
+        .vm.$emit('update:goToNext', goToNext);
 
     describe('Accept & Next (the default)', () => {
       test('moves on to the next transaction in the list', async () => {
@@ -398,7 +398,7 @@ describe('TransactionDetailsHeader.vue review actions', () => {
 
         const wrapper = mountHeader([member(7, 1, null)]);
         await flushPromises();
-        chooseNext(false);
+        chooseNext(wrapper, false);
         const controller = wrapper.findComponent({ name: 'ReviewTransactionController' });
         await (controller.props('callback') as (r: boolean) => Promise<void>)(true);
 
@@ -416,7 +416,7 @@ describe('TransactionDetailsHeader.vue review actions', () => {
 
       const wrapper = mountHeader([member(7, 1, null)]);
       await flushPromises();
-      chooseNext(true);
+      chooseNext(wrapper, true);
       await wrapper.find('[data-testid="button-reject-review"]').trigger('click');
       const controller = wrapper.findComponent({ name: 'ReviewTransactionController' });
       await (controller.props('callback') as (r: boolean) => Promise<void>)(true);

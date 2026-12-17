@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { defineComponent } from 'vue';
-import { flushPromises, mount } from '@vue/test-utils';
+import { defineComponent, reactive } from 'vue';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 
 import { type ITransactionFull, TransactionStatus } from '@shared/interfaces';
 import TransactionDetails from '@renderer/pages/TransactionDetails/TransactionDetails.vue';
+import { Transaction as SDKTransaction } from '@hiero-ledger/sdk';
 import { ToastManager } from '@renderer/utils/ToastManager.ts';
 import useWebsocketSubscription from '@renderer/composables/useWebsocketSubscription';
 import { getTransaction } from '@renderer/services/transactionService';
@@ -20,24 +21,28 @@ const { lookupMock, forgetMock, computeSignatureKeyMock, loggerErrorMock } = vi.
   loggerErrorMock: vi.fn(),
 }));
 
-const userStore = {
+// Pages from earlier tests must not react to the reactive stores below
+enableAutoUnmount(afterEach);
+
+const userStore = reactive({
   keyPairs: [] as unknown[],
   selectedOrganization: {
     userId: 1,
     serverUrl: 'https://org.example.com',
     admin: false,
   },
-};
+});
 
 const contactsStore = {
   contacts: [] as unknown[],
   getContact: () => undefined,
 };
 
-const notificationsStore = {
+// Reactive so a test can change the store while the page is mounted
+const notificationsStore = reactive({
   currentOrganizationNotifications: [] as unknown[],
   markAsReadIds: vi.fn().mockResolvedValue(undefined),
-};
+});
 
 const routerMock = {
   back: vi.fn(),
@@ -385,6 +390,38 @@ describe('TransactionDetails.vue review warnings', () => {
       await flushPromises();
 
       expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+    });
+
+    test('leaves the rejection unread when the transaction cannot be deserialized', async () => {
+      notificationsStore.currentOrganizationNotifications = [rejection(7, 101)];
+      vi.mocked(SDKTransaction.fromBytes).mockImplementationOnce(() => {
+        throw new Error('bad bytes');
+      });
+
+      await mountTransactionDetails(
+        makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }),
+      );
+
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+    });
+
+    test('does not clear another organization\'s rejection after an organization switch', async () => {
+      notificationsStore.currentOrganizationNotifications = [];
+      await mountTransactionDetails(
+        makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }),
+      );
+      notificationsStore.markAsReadIds.mockClear();
+
+      // The store flips to the new organization's notifications before the page unmounts
+      userStore.selectedOrganization = {
+        ...userStore.selectedOrganization,
+        serverUrl: 'https://other.example.com',
+      };
+      notificationsStore.currentOrganizationNotifications = [rejection(7, 101)];
+      await flushPromises();
+
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+      userStore.selectedOrganization.serverUrl = 'https://org.example.com';
     });
 
     test('does not call markAsReadIds when there is no rejection for this transaction', async () => {

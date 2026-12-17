@@ -20,7 +20,6 @@ import {
   getPendingMemberships,
   resolveAvailableReviewKeys,
 } from '@renderer/services/reviewerReviewService';
-import { getStoredClaim } from '@renderer/services/claimService';
 
 import {
   assertIsLoggedInOrganization,
@@ -29,8 +28,6 @@ import {
   getErrorMessage,
   hexToUint8Array,
   isLoggedInOrganization,
-  isUserLoggedIn,
-  safeAwait,
   snapshotTransaction,
   usersPublicRequiredToSign,
 } from '@renderer/utils';
@@ -143,6 +140,8 @@ const showUnverifiedSignConfirm = ref(false);
 const transactionToSign = ref<ITransactionFull | null>(null);
 const signCreatorSignatureStatus = ref<CreatorSignatureStatus>('verified');
 const goNextAfterSign = ref(false);
+// Mirrors the Accept dropdown's choice, which the dropdown reports as soon as it changes
+const goNextAfterReview = ref(true);
 const approveStarted = ref(false);
 const isApproved = ref(false);
 const reviewStarted = ref(false);
@@ -292,13 +291,7 @@ const didSign = async (signed: boolean) => {
 // transaction, or back up to the list after the last one. Without one (for example from a
 // notification) there is no next, so the reviewer goes back to where they came from.
 const didReview = async (reviewed: boolean) => {
-  // The choice is read from the stored claim, defaulting to "next" when unset
-  const goNextAfterReview =
-    reviewed &&
-    (!isUserLoggedIn(user.personal) ||
-      (await safeAwait(getStoredClaim(user.personal.id, GO_NEXT_AFTER_REVIEW))).data !== 'false');
-
-  if (!goNextAfterReview) {
+  if (!reviewed || !goNextAfterReview.value) {
     // Stay, and show the current state (also after a failed or interrupted review)
     await props.onAction();
     return;
@@ -450,6 +443,7 @@ const computeVisibleButtons = (
             action-description="Accept this transaction"
             action-next-description="Accept this transaction and navigate to the next element in the list. Rejecting does the same."
             :claim-key="GO_NEXT_AFTER_REVIEW"
+            @update:go-to-next="goNextAfterReview = $event"
             main-button-test-id="button-accept-review"
             :disabled="isRefreshing || reviewState.blocked || reviewBlocked"
             :style="reviewState.blocked ? 'pointer-events: none' : undefined"

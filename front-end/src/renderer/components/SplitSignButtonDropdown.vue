@@ -28,6 +28,8 @@ const props = withDefaults(
   },
 );
 
+const emit = defineEmits<{ 'update:goToNext': [value: boolean] }>();
+
 /* Stores */
 const user = useUserStore();
 
@@ -35,6 +37,9 @@ const user = useUserStore();
 const goToNext = ref(true);
 
 /* Watchers */
+// Reported synchronously so a caller never has to wait for the stored claim to be written
+watch(goToNext, value => emit('update:goToNext', value), { immediate: true });
+
 watch(goToNext, async () => {
   if (isUserLoggedIn(user.personal)) {
     await setStoredClaim(user.personal.id, props.claimKey, goToNext.value.toString());

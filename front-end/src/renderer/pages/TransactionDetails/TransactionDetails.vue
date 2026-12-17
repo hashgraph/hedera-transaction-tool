@@ -126,6 +126,9 @@ const appCache = AppCache.inject();
 
 /* State */
 const orgTransaction = ref<ITransactionFull | null>(null);
+// Which organization transaction has been fully loaded and shown: set only once the fetch and
+// deserialization succeeded, and tied to the organization it came from
+const shownTransaction = ref<{ id: number; serverUrl: string } | null>(null);
 const localTransaction = ref<Transaction | null>(null);
 const sdkTransaction = ref<SDKTransaction | null>(null);
 const signatureKeyObject: Ref<SignatureAudit | null> = ref(null);
@@ -375,6 +378,13 @@ async function fetchTransaction() {
     return;
   }
 
+  if (isLoggedInOrganization(user.selectedOrganization) && !isNaN(Number(id))) {
+    shownTransaction.value = {
+      id: Number(id),
+      serverUrl: user.selectedOrganization.serverUrl,
+    };
+  }
+
   const notificationIds = notifications.currentOrganizationNotifications
     .filter((n: INotificationReceiver) => {
       return (
@@ -436,19 +446,27 @@ async function refetchOnNotif(): Promise<void> {
 // while the page is already open. The refresh ping that refetches the transaction and the
 // notification row that reaches the store are separate messages, so a fetch-time check can run
 // before the row exists and miss it. Watching the store catches the row whenever it lands.
-// Only once this transaction has loaded: if the initial load fails the user is redirected without
-// ever seeing it, so the notification must stay unread.
-const rejectionNotificationIds = computed(() =>
-  orgTransaction.value?.id === Number(formattedId.value)
-    ? notifications.currentOrganizationNotifications
-        .filter(
-          (n: INotificationReceiver) =>
-            n.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED &&
-            n.notification.entityId === Number(formattedId.value),
-        )
-        .map(n => n.id)
-    : [],
-);
+// Only once this transaction has loaded in the selected organization: if the load fails the user
+// is redirected without ever seeing it, and after an organization switch the notifications belong
+// to another organization than the transaction on screen. Either way they must stay unread.
+const rejectionNotificationIds = computed(() => {
+  const shown = shownTransaction.value;
+  if (
+    !shown ||
+    !isLoggedInOrganization(user.selectedOrganization) ||
+    shown.id !== Number(formattedId.value) ||
+    shown.serverUrl !== user.selectedOrganization.serverUrl
+  ) {
+    return [];
+  }
+  return notifications.currentOrganizationNotifications
+    .filter(
+      (n: INotificationReceiver) =>
+        n.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED &&
+        n.notification.entityId === shown.id,
+    )
+    .map(n => n.id);
+});
 
 watch(
   rejectionNotificationIds,
