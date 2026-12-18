@@ -63,7 +63,7 @@
     "shiki": "^4.6.1",
     "socket.io-client": "4.8.4",
     "unzipper": "0.12.5",
-    "vue-router": "5.6.1"
+    "vue-router": "5.7.1"
   },
   "devDependencies": {
     "@electron-toolkit/tsconfig": "2.0.0",
