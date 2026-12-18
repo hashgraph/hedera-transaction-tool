@@ -126,6 +126,9 @@ const appCache = AppCache.inject();
 
 /* State */
 const orgTransaction = ref<ITransactionFull | null>(null);
+// Which organization transaction has been fully loaded and shown: set only once the fetch and
+// deserialization succeeded, and tied to the organization it came from
+const shownTransaction = ref<{ id: number; serverUrl: string } | null>(null);
 const localTransaction = ref<Transaction | null>(null);
 const sdkTransaction = ref<SDKTransaction | null>(null);
 const signatureKeyObject: Ref<SignatureAudit | null> = ref(null);
@@ -322,12 +325,17 @@ async function fetchTransaction() {
   // Captured before any lookup so a failed refetch can still report the id from a prior load
   const previousSdkTransactionId =
     orgTransaction.value?.transactionId || localTransaction.value?.transaction_id;
+  // The organization this load belongs to, read before any await: the selection can change while
+  // the requests are pending, and the result must stay tied to the organization it came from
+  const sourceServerUrl = isLoggedInOrganization(user.selectedOrganization)
+    ? user.selectedOrganization.serverUrl
+    : null;
   let transactionBytes: Uint8Array;
   try {
-    if (isLoggedInOrganization(user.selectedOrganization) && !isNaN(Number(id))) {
+    if (sourceServerUrl !== null && !isNaN(Number(id))) {
       orgTransaction.value = await appCache.backendTransaction.lookup(
         Number(id),
-        user.selectedOrganization?.serverUrl || '',
+        sourceServerUrl,
       );
       transactionBytes = hexToUint8Array(orgTransaction.value.transactionBytes);
 
@@ -338,14 +346,12 @@ async function fetchTransaction() {
           groupDescription.value = groupItem.group.description;
         } else if (groupItem.groupId) {
           // Backwards compatibility for older organization servers where groupItem.group is not populated
-          if (user.selectedOrganization?.serverUrl) {
-            const orgGroup = await getTransactionGroupById(
-              user.selectedOrganization?.serverUrl,
-              groupItem.groupId,
-              false,
-            );
-            groupDescription.value = orgGroup.description;
-          }
+          const orgGroup = await getTransactionGroupById(
+            sourceServerUrl,
+            groupItem.groupId,
+            false,
+          );
+          groupDescription.value = orgGroup.description;
         }
       }
     } else {
@@ -373,6 +379,10 @@ async function fetchTransaction() {
   if (!(sdkTransaction.value instanceof SDKTransaction)) {
     router.back();
     return;
+  }
+
+  if (sourceServerUrl !== null && !isNaN(Number(id))) {
+    shownTransaction.value = { id: Number(id), serverUrl: sourceServerUrl };
   }
 
   const notificationIds = notifications.currentOrganizationNotifications
@@ -430,6 +440,46 @@ async function refetchOnNotif(): Promise<void> {
     toastManager.error(getErrorMessage(error, 'Failed to refresh transaction'));
   }
 }
+
+// A reviewer rejection counts as seen once its transaction is on screen. This is a watcher, not
+// part of fetchTransaction like the sign indicator above, because the rejection can arrive
+// while the page is already open. The refresh ping that refetches the transaction and the
+// notification row that reaches the store are separate messages, so a fetch-time check can run
+// before the row exists and miss it. Watching the store catches the row whenever it lands.
+// Only once this transaction has loaded in the selected organization: if the load fails the user
+// is redirected without ever seeing it, and after an organization switch the notifications belong
+// to another organization than the transaction on screen. Either way they must stay unread.
+const rejectionNotificationIds = computed(() => {
+  const shown = shownTransaction.value;
+  if (
+    !shown ||
+    !isLoggedInOrganization(user.selectedOrganization) ||
+    shown.id !== Number(formattedId.value) ||
+    shown.serverUrl !== user.selectedOrganization.serverUrl
+  ) {
+    return [];
+  }
+  return notifications.currentOrganizationNotifications
+    .filter(
+      (n: INotificationReceiver) =>
+        n.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED &&
+        n.notification.entityId === shown.id,
+    )
+    .map(n => n.id);
+});
+
+watch(
+  rejectionNotificationIds,
+  async ids => {
+    if (ids.length === 0 || !isLoggedInOrganization(user.selectedOrganization)) return;
+    try {
+      await notifications.markAsReadIds(ids);
+    } catch (error) {
+      logger.error('Failed to mark rejection notifications as read', { error });
+    }
+  },
+  { immediate: true },
+);
 
 /* Hooks */
 onBeforeMount(async () => {

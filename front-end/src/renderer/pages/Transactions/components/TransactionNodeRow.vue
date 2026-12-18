@@ -94,10 +94,15 @@ const creatorSignatureStatus = computedAsync(async () => {
   return getCreatorSignatureStatus(tx, ownKeys);
 }, 'verified' as const);
 
+// Row badge types. Unlike TransactionNodeTable's mark-as-read map, this includes
+// TRANSACTION_INDICATOR_REJECTED, which is only cleared when the transaction is opened.
 const filteringNotificationTypes = computed(() => {
   switch (props.collection) {
     case TransactionNodeCollection.READY_FOR_REVIEW:
-      return [NotificationType.TRANSACTION_INDICATOR_REVIEW];
+      return [
+        NotificationType.TRANSACTION_INDICATOR_REVIEW,
+        NotificationType.TRANSACTION_INDICATOR_REJECTED,
+      ];
     case TransactionNodeCollection.READY_TO_SIGN:
       return [NotificationType.TRANSACTION_INDICATOR_SIGN];
     case TransactionNodeCollection.READY_FOR_EXECUTION:
@@ -111,6 +116,7 @@ const filteringNotificationTypes = computed(() => {
         NotificationType.TRANSACTION_INDICATOR_FAILED,
       ];
     case TransactionNodeCollection.IN_PROGRESS:
+      return [NotificationType.TRANSACTION_INDICATOR_REJECTED];
     default:
       return [];
   }

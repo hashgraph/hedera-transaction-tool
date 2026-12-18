@@ -7,8 +7,8 @@ export enum NotificationType {
   TRANSACTION_CANCELLED = 'TRANSACTION_CANCELLED',
   TRANSACTION_INDICATOR_REVIEW = 'TRANSACTION_INDICATOR_REVIEW',
   TRANSACTION_APPROVED = 'TRANSACTION_APPROVED',
-  TRANSACTION_APPROVAL_REJECTION = 'TRANSACTION_APPROVAL_REJECTION',
   TRANSACTION_REVIEWER_REJECTION = 'TRANSACTION_REVIEWER_REJECTION',
+  TRANSACTION_INDICATOR_REJECTED = 'TRANSACTION_INDICATOR_REJECTED',
   TRANSACTION_INDICATOR_SIGN = 'TRANSACTION_INDICATOR_SIGN',
   TRANSACTION_INDICATOR_EXECUTABLE = 'TRANSACTION_INDICATOR_EXECUTABLE',
   TRANSACTION_INDICATOR_EXECUTED = 'TRANSACTION_INDICATOR_EXECUTED',
@@ -32,6 +32,9 @@ export interface INotificationReceiver extends INotificationReceiverCore {
 export interface NotificationAdditionalData {
   network: string;
   groupId?: number;
+  // On a reviewer rejection: the recipient still has a review to do, so the transaction is under
+  // Ready for Review rather than In Progress
+  reviewPending?: boolean;
 }
 
 export interface INotification {

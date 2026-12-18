@@ -147,6 +147,32 @@ describe('ReviewTransactionController.vue', () => {
 
     expect(forgetMock).toHaveBeenCalledTimes(1);
     expect(callbackMock).toHaveBeenCalledTimes(1);
+    expect(callbackMock).toHaveBeenCalledWith(false);
+  });
+
+  test('reports the review as submitted only after it went through', async () => {
+    const wrapper = mountController(true);
+    await wrapper.setProps({ activate: true });
+    await flushPromises();
+
+    await wrapper.findComponent(ActionControllerStub).props('actionCallback')(null);
+
+    expect(submitMock).toHaveBeenCalledTimes(1);
+    expect(callbackMock).toHaveBeenCalledTimes(1);
+    expect(callbackMock).toHaveBeenCalledWith(true);
+  });
+
+  test('reports a failed signing as not submitted', async () => {
+    signMock.mockRejectedValue(new Error('no frozen bytes'));
+    const wrapper = mountController(true);
+    await wrapper.setProps({ activate: true });
+    await flushPromises();
+
+    await expect(
+      wrapper.findComponent(ActionControllerStub).props('actionCallback')(null),
+    ).rejects.toThrow('no frozen bytes');
+
+    expect(callbackMock).toHaveBeenCalledWith(false);
   });
 
   test('does not sign or submit when signing fails', async () => {
@@ -213,6 +239,7 @@ describe('ReviewTransactionController.vue', () => {
     expect(submitMock).not.toHaveBeenCalled();
     expect(forgetMock).not.toHaveBeenCalled();
     expect(callbackMock).toHaveBeenCalledTimes(1);
+    expect(callbackMock).toHaveBeenCalledWith(false);
   });
 
   test("releases the parent's activate flag when the action controller finishes", async () => {

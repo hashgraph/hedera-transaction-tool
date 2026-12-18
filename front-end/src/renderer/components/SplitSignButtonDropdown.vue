@@ -7,13 +7,28 @@ import useUserStore from '@renderer/stores/storeUser.ts';
 import { GO_NEXT_AFTER_SIGN } from '@shared/constants';
 
 /* Props */
-const props = defineProps<{
-  actionText: string;
-  actionNextText: string;
-  loading?: boolean;
-  loadingText?: string;
-  disabled?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    actionText: string;
+    actionNextText: string;
+    // Defaults describe signing; a caller with another action passes its own
+    actionDescription?: string;
+    actionNextDescription?: string;
+    // Where the remembered choice is stored
+    claimKey?: string;
+    mainButtonTestId?: string;
+    loading?: boolean;
+    loadingText?: string;
+    disabled?: boolean;
+  }>(),
+  {
+    actionDescription: 'Sign this transaction',
+    actionNextDescription: 'Sign this transaction and navigate to the next element in the list',
+    claimKey: GO_NEXT_AFTER_SIGN,
+  },
+);
+
+const emit = defineEmits<{ 'update:goToNext': [value: boolean] }>();
 
 /* Stores */
 const user = useUserStore();
@@ -22,16 +37,19 @@ const user = useUserStore();
 const goToNext = ref(true);
 
 /* Watchers */
+// Reported synchronously so a caller never has to wait for the stored claim to be written
+watch(goToNext, value => emit('update:goToNext', value), { immediate: true });
+
 watch(goToNext, async () => {
   if (isUserLoggedIn(user.personal)) {
-    await setStoredClaim(user.personal.id, GO_NEXT_AFTER_SIGN, goToNext.value.toString());
+    await setStoredClaim(user.personal.id, props.claimKey, goToNext.value.toString());
   }
 });
 
 /* Lifecycle */
 onBeforeMount(async () => {
   if (isUserLoggedIn(user.personal)) {
-    const claimValue = await safeAwait(getStoredClaim(user.personal.id, GO_NEXT_AFTER_SIGN));
+    const claimValue = await safeAwait(getStoredClaim(user.personal.id, props.claimKey));
     if (claimValue.data) {
       goToNext.value = claimValue.data === 'true';
     }
@@ -47,6 +65,7 @@ onBeforeMount(async () => {
       :loading-text="props.loadingText"
       color="primary"
       type="submit"
+      :data-testid="props.mainButtonTestId"
     >
       {{ goToNext ? props.actionNextText : props.actionText }}
     </AppButton>
@@ -64,8 +83,8 @@ onBeforeMount(async () => {
         <div class="dropdown-item cursor-pointer d-flex gap-2 align-items-start">
           <i :class="['bi', 'bi-check-lg', goToNext ? 'invisible' : 'visible']" />
           <div class="option-content">
-            <div class="option-label">Sign</div>
-            <div class="option-description">Sign this transaction</div>
+            <div class="option-label">{{ props.actionText }}</div>
+            <div class="option-description">{{ props.actionDescription }}</div>
           </div>
         </div>
       </li>
@@ -74,9 +93,9 @@ onBeforeMount(async () => {
         <div class="dropdown-item cursor-pointer d-flex gap-2 align-items-start">
           <i :class="['bi', 'bi-check-lg', goToNext ? 'visible' : 'invisible']" />
           <div class="option-content">
-            <div class="option-label">Sign & Next</div>
+            <div class="option-label">{{ props.actionNextText }}</div>
             <div class="option-description">
-              Sign this transaction and navigate to the next element in the list
+              {{ props.actionNextDescription }}
             </div>
           </div>
         </div>

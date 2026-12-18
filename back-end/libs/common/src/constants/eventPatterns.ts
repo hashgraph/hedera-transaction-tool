@@ -8,7 +8,6 @@ export const USER_REGISTERED = 'notifications.queue.user.registered';
 export const USER_PASSWORD_RESET = 'notifications.queue.email.password-reset';
 export const API_KEY_REVOKED = 'notifications.queue.email.api-key-revoked';
 export const DISMISSED_NOTIFICATIONS = 'notifications.queue.notification.dismiss';
-export const TRANSACTION_REVIEWER_REJECTION = 'notifications.queue.transaction.reviewer-rejection';
 
 /* Private FanOut Patterns */
 export const FAN_OUT_NEW_NOTIFICATIONS = 'notifications.fan-out.new';

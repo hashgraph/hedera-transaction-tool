@@ -50,6 +50,9 @@ import useStoredTablePreferences from '@renderer/composables/useStoredTablePrefe
 import useTableQueryState from '@renderer/composables/useTableQueryState.ts';
 import { AppCache } from '@renderer/caches/AppCache.ts';
 
+// Types cleared when the user views this tab. Deliberately omits TRANSACTION_INDICATOR_REJECTED:
+// a rejection is cleared when the transaction is opened (TransactionDetails), not on tab view.
+// TransactionNodeRow's filteringNotificationTypes includes it so rows still show the badge.
 const NOTIFICATION_TYPES_BY_COLLECTION: Record<TransactionNodeCollection, NotificationType[]> = {
   [TransactionNodeCollection.READY_FOR_REVIEW]: [NotificationType.TRANSACTION_INDICATOR_REVIEW],
   [TransactionNodeCollection.READY_TO_SIGN]: [],

@@ -10,8 +10,8 @@ import { PublicKey } from '@hiero-ledger/sdk';
 
 import {
   decode,
-  emitReviewerRejection,
   emitTransactionStatusUpdate,
+  emitTransactionUpdate,
   ErrorCodes,
   NatsPublisherService,
 } from '@app/common';
@@ -106,7 +106,7 @@ export class ReviewersService {
           });
           return 'status-update' as const;
         }
-        return null;
+        return 'review-update' as const;
       }
 
       return 'rejection' as const;
@@ -114,8 +114,16 @@ export class ReviewersService {
 
     if (emit === 'status-update') {
       await emitTransactionStatusUpdate(this.notificationsPublisher, [{ entityId: transactionId }]);
-    } else if (emit === 'rejection') {
-      await emitReviewerRejection(this.notificationsPublisher, [{ entityId: transactionId }]);
+    } else {
+      // The transaction stays in review for a rejection or a partial approval, so clients get a
+      // plain update to refresh the reviewer data. A rejection also says who rejected, so the
+      // notifications service can notify the creator and the other reviewers.
+      await emitTransactionUpdate(this.notificationsPublisher, [
+        {
+          entityId: transactionId,
+          ...(emit === 'rejection' && { additionalData: { rejectedByUserId: user.id } }),
+        },
+      ]);
     }
   }
 

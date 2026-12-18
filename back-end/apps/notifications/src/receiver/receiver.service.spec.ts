@@ -159,6 +159,12 @@ describe('ReceiverService', () => {
     expect(joined).not.toContain('transaction.observers');
     expect(em.find).toHaveBeenCalledWith(TransactionObserver, expect.objectContaining({ where: { transactionId: In([1, 2]) } }));
     expect(em.find).toHaveBeenCalledWith(TransactionReviewerListMember, expect.objectContaining({ where: { list: { transactionId: In([1, 2]) } } }));
+    // The rejection notification splits recipients on actionedAt; if it were not loaded every
+    // reviewer would look pending
+    expect(em.find).toHaveBeenCalledWith(
+      TransactionReviewerListMember,
+      expect.objectContaining({ select: expect.objectContaining({ actionedAt: true }) }),
+    );
     expect(result.get(1).observers.map((o: any) => o.userId)).toEqual([100, 101]);
     expect(result.get(1).reviewerLists).toEqual([]);
     expect(result.get(2).observers).toEqual([]);
@@ -1645,6 +1651,54 @@ describe('ReceiverService', () => {
       expect(emitNotifyClients).toHaveBeenCalled();
     });
 
+    it('pings the creator, observers, every reviewer and the signers for a transaction in review', async () => {
+      const transaction: any = {
+        id: 8,
+        creatorKey: { userId: 1 },
+        observers: [],
+        status: TransactionStatus.READY_FOR_REVIEW,
+      };
+
+      em.qb.getMany.mockResolvedValueOnce([transaction]);
+      (service as any).getTransactionParticipants = jest.fn().mockResolvedValue({
+        creatorId: 1,
+        observerUserIds: [5],
+        reviewerUserIds: [2, 3],
+        requiredUserIds: [9],
+        participants: [1, 5, 2, 3, 9],
+      });
+      // Only the reviewers who still have something to do
+      (service as any).getNotificationReceiverIds = jest.fn().mockResolvedValue([3]);
+
+      await service.processTransactionUpdateNotifications([{ entityId: 8 } as any]);
+
+      const pinged = (emitNotifyClients as jest.Mock).mock.calls[0][1].map((d: any) => d.userId);
+      expect([...pinged].sort()).toEqual([1, 2, 3, 5, 9]);
+    });
+
+    it.each([
+      TransactionStatus.WAITING_FOR_SIGNATURES,
+      TransactionStatus.WAITING_FOR_EXECUTION,
+      TransactionStatus.EXECUTED,
+    ])('pings only the receivers for a transaction in %s', async status => {
+      const transaction: any = { id: 8, creatorKey: { userId: 1 }, observers: [], status };
+
+      em.qb.getMany.mockResolvedValueOnce([transaction]);
+      (service as any).getTransactionParticipants = jest.fn().mockResolvedValue({
+        creatorId: 1,
+        observerUserIds: [5],
+        reviewerUserIds: [2, 3],
+        requiredUserIds: [9],
+        participants: [1, 5, 2, 3, 9],
+      });
+      (service as any).getNotificationReceiverIds = jest.fn().mockResolvedValue([9]);
+
+      await service.processTransactionUpdateNotifications([{ entityId: 8 } as any]);
+
+      const pinged = (emitNotifyClients as jest.Mock).mock.calls[0][1].map((d: any) => d.userId);
+      expect(pinged).toEqual([9]);
+    });
+
     it('skips processing when transaction not found in map (continue at line 1098)', async () => {
       const ctx = {
         cache: new Map(),
@@ -2322,6 +2376,312 @@ describe('ReceiverService', () => {
       expect(consoleSpy).toHaveBeenCalledWith('No admin users found to notify');
 
       consoleSpy.mockRestore();
+    });
+  });
+
+  describe('reviewer rejection notifications', () => {
+    const makeTx = (overrides: any = {}) =>
+      ({
+        id: 10,
+        transactionId: '0.0.1@1',
+        mirrorNetwork: 'testnet',
+        creatorKey: { userId: 1 },
+        status: TransactionStatus.READY_FOR_REVIEW,
+        // 2 rejected; 3 has not acted yet; 4 already accepted
+        reviewerLists: [
+          { members: [{ userId: 2, actionedAt: new Date() }, { userId: 3, actionedAt: null }] },
+          { members: [{ userId: 3, actionedAt: null }, { userId: 4, actionedAt: new Date() }] },
+        ],
+        ...overrides,
+      }) as any;
+
+    const run = async (
+      tx: any,
+      rejectedByUserId: number | undefined,
+      filter: { inApp?: number[]; email?: number[] } = {},
+      emailsDisabled = false,
+    ) => {
+      const filterSpy = jest
+        .spyOn(service as any, 'filterReceiversByPreferenceForType')
+        .mockImplementation(async (...args: any[]) => {
+          const ids = args[2] as Set<number>;
+          return args[4] === 'email' ? (filter.email ?? [...ids]) : (filter.inApp ?? [...ids]);
+        });
+      let nextNotificationId = 100;
+      em.save.mockImplementation(async (entity: any, value: any) =>
+        entity === Notification ? { ...value, id: nextNotificationId++ } : value,
+      );
+      const inApp: any = {};
+      const email: any = {};
+      const inAppIds: number[] = [];
+      const emailIds: number[] = [];
+      const cache = new Map<number, User>([[1, { id: 1, email: 'creator@x.com' } as any]]);
+
+      await (service as any).handleReviewerRejectionNotifications(
+        em,
+        tx,
+        rejectedByUserId,
+        emailsDisabled,
+        cache,
+        inApp,
+        inAppIds,
+        email,
+        emailIds,
+      );
+      return { filterSpy, inApp, email };
+    };
+
+    it('notifies the creator and the other reviewers in-app, excluding the rejecter and duplicates', async () => {
+      const { filterSpy } = await run(makeTx(), 2);
+
+      const inAppCall = filterSpy.mock.calls.find(c => c[4] === 'inApp')!;
+      expect(inAppCall[1]).toBe(NotificationType.TRANSACTION_INDICATOR_REJECTED);
+      expect([...(inAppCall[2] as Set<number>)].sort()).toEqual([1, 3, 4]);
+    });
+
+    it('still notifies the creator when the reviewer lists or their members are missing', async () => {
+      const noLists = await run(makeTx({ reviewerLists: undefined }), 2);
+      const noMembers = await run(makeTx({ reviewerLists: [{}] }), 2);
+
+      for (const { filterSpy } of [noLists, noMembers]) {
+        const inAppCall = filterSpy.mock.calls.filter(c => c[4] === 'inApp').pop()!;
+        expect([...(inAppCall[2] as Set<number>)]).toEqual([1]);
+      }
+    });
+
+    it('does not notify required signers', async () => {
+      const tx = makeTx({ requiredUserIds: [9], observers: [{ userId: 8 }] });
+      const { filterSpy } = await run(tx, 2);
+      const ids = [...(filterSpy.mock.calls.find(c => c[4] === 'inApp')![2] as Set<number>)];
+      expect(ids).not.toContain(9);
+      expect(ids).not.toContain(8);
+    });
+
+    it('creates the indicator notification and one receiver per filtered recipient', async () => {
+      const { inApp } = await run(makeTx(), 2, { inApp: [1, 3] });
+
+      expect(em.save).toHaveBeenCalledWith(
+        Notification,
+        expect.objectContaining({
+          type: NotificationType.TRANSACTION_INDICATOR_REJECTED,
+          entityId: 10,
+          additionalData: expect.objectContaining({ network: 'testnet' }),
+        }),
+      );
+      expect(Object.keys(inApp).map(Number).sort()).toEqual([1, 3]);
+    });
+
+    it('marks only the reviewers who still have a review to do as review-pending', async () => {
+      await run(makeTx(), 2);
+
+      const receivers = em.save.mock.calls
+        .filter(c => c[0] === NotificationReceiver)
+        .flatMap(c => c[1] as any[])
+        .filter(r => r.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED);
+      const usersWhere = (pending: boolean) =>
+        receivers
+          .filter(r => (r.notification.additionalData.reviewPending === true) === pending)
+          .map(r => r.userId)
+          .sort();
+
+      expect(usersWhere(true)).toEqual([3]);
+      // The creator and the reviewer who already accepted
+      expect(usersWhere(false)).toEqual([1, 4]);
+    });
+
+    it('marks nobody review-pending once the transaction has left review', async () => {
+      // A queued rejection can be consumed after another reviewer's accept moved it on
+      await run(makeTx({ status: TransactionStatus.WAITING_FOR_SIGNATURES }), 2);
+
+      const receivers = em.save.mock.calls
+        .filter(c => c[0] === NotificationReceiver)
+        .flatMap(c => c[1] as any[])
+        .filter(r => r.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED);
+
+      expect(receivers.map(r => r.userId).sort()).toEqual([1, 3, 4]);
+      expect(receivers.every(r => r.notification.additionalData.reviewPending !== true)).toBe(true);
+    });
+
+    it('applies in-app and email preferences independently', async () => {
+      const { inApp, email } = await run(makeTx(), 2, { inApp: [3], email: [1] });
+
+      expect(Object.keys(inApp).map(Number)).toEqual([3]);
+      expect(Object.keys(email)).toEqual(['creator@x.com']);
+      expect(email['creator@x.com'][0].type).toBe(NotificationType.TRANSACTION_REVIEWER_REJECTION);
+    });
+
+    it('emails only the creator', async () => {
+      const { filterSpy } = await run(makeTx(), 2);
+      const emailCall = filterSpy.mock.calls.find(c => c[4] === 'email')!;
+      expect(emailCall[1]).toBe(NotificationType.TRANSACTION_REVIEWER_REJECTION);
+      expect([...(emailCall[2] as Set<number>)]).toEqual([1]);
+    });
+
+    it('skips the email when emails are disabled', async () => {
+      const { filterSpy, email } = await run(makeTx(), 2, {}, true);
+      expect(filterSpy.mock.calls.some(c => c[4] === 'email')).toBe(false);
+      expect(email).toEqual({});
+    });
+
+    it('does not notify the creator when they are the one who rejected', async () => {
+      const { filterSpy, email } = await run(makeTx(), 1);
+      const inAppIds = [...(filterSpy.mock.calls.find(c => c[4] === 'inApp')![2] as Set<number>)];
+      expect(inAppIds).not.toContain(1);
+      expect(filterSpy.mock.calls.some(c => c[4] === 'email')).toBe(false);
+      expect(email).toEqual({});
+    });
+
+    it('creates no notification when every recipient opted out', async () => {
+      const { inApp, email } = await run(makeTx(), 2, { inApp: [], email: [] });
+      expect(em.save).not.toHaveBeenCalled();
+      expect(inApp).toEqual({});
+      expect(email).toEqual({});
+    });
+
+    describe('via processTransactionUpdateNotifications', () => {
+      const setup = (txs: any[]) => {
+        const ctx: any = {
+          cache: new Map(),
+          keyCache: new Map(),
+          transactionMap: new Map(txs.map(t => [t.id, t])),
+          deletionNotifications: {},
+          inAppNotifications: {},
+          emailNotifications: {},
+          inAppReceiverIds: [],
+          emailReceiverIds: [],
+          affectedUsers: new Map(),
+        };
+        jest.spyOn(service as any, 'prepareEventContext').mockResolvedValueOnce(ctx);
+        jest.spyOn(service as any, 'getTransactionParticipants').mockResolvedValue({
+          creatorId: 1,
+          observerUserIds: [],
+          reviewerUserIds: [2, 3],
+          requiredUserIds: [],
+          participants: [1, 2, 3],
+        });
+        jest.spyOn(service as any, 'getNotificationReceiverIds').mockResolvedValue([3]);
+        const handle = jest.spyOn(service as any, 'handleReviewerRejectionNotifications');
+        const sendInApp = jest.spyOn(service as any, 'sendInAppNotifications').mockResolvedValue(undefined);
+        const sendEmail = jest.spyOn(service as any, 'sendEmailNotifications').mockResolvedValue(undefined);
+        const sendNotify = jest.spyOn(service as any, 'sendNotifyClients').mockResolvedValue(undefined);
+        return { ctx, handle, sendInApp, sendEmail, sendNotify };
+      };
+      const inReview = (id = 10) =>
+        makeTx({ id, status: TransactionStatus.READY_FOR_REVIEW });
+
+      it('creates the rejection notifications and still sends the refresh ping', async () => {
+        const tx = inReview();
+        const { ctx, handle, sendInApp, sendEmail, sendNotify } = setup([tx]);
+        handle.mockResolvedValue(undefined);
+
+        await service.processTransactionUpdateNotifications([
+          { entityId: 10, additionalData: { rejectedByUserId: 2 } },
+        ]);
+
+        expect(handle).toHaveBeenCalledTimes(1);
+        expect(handle.mock.calls[0][1]).toBe(tx);
+        expect(handle.mock.calls[0][2]).toBe(2);
+        expect(sendInApp).toHaveBeenCalledWith(ctx.inAppNotifications, ctx.inAppReceiverIds);
+        expect(sendEmail).toHaveBeenCalledWith(ctx.emailNotifications, ctx.emailReceiverIds);
+        expect(sendNotify).toHaveBeenCalledWith(ctx.affectedUsers, expect.anything());
+        // the rows are published before the ping
+        expect(sendInApp.mock.invocationCallOrder[0]).toBeLessThan(
+          sendNotify.mock.invocationCallOrder[0],
+        );
+      });
+
+      it('merges the rejection receivers into the batch once the transaction has committed', async () => {
+        const { ctx, handle } = setup([inReview()]);
+        // The batch already holds receivers for user 2 and one email address
+        ctx.inAppNotifications[2] = [{ id: 70 }];
+        ctx.emailNotifications['a@x.com'] = [{ id: 80 }];
+        handle.mockImplementation(async (...args: any[]) => {
+          args[5][2] = [{ id: 71 }];
+          args[5][3] = [{ id: 72 }];
+          args[6].push(71, 72);
+          args[7]['a@x.com'] = [{ id: 81 }];
+          args[7]['b@x.com'] = [{ id: 82 }];
+          args[8].push(81, 82);
+        });
+
+        await service.processTransactionUpdateNotifications([
+          { entityId: 10, additionalData: { rejectedByUserId: 2 } },
+        ]);
+
+        expect(ctx.inAppNotifications).toEqual({
+          2: [{ id: 70 }, { id: 71 }],
+          3: [{ id: 72 }],
+        });
+        expect(ctx.inAppReceiverIds).toEqual([71, 72]);
+        expect(ctx.emailNotifications).toEqual({
+          'a@x.com': [{ id: 80 }, { id: 81 }],
+          'b@x.com': [{ id: 82 }],
+        });
+        expect(ctx.emailReceiverIds).toEqual([81, 82]);
+      });
+
+      it('publishes nothing for a rejection whose transaction rolled back', async () => {
+        const { ctx, handle } = setup([inReview()]);
+        handle.mockImplementation(async (...args: any[]) => {
+          args[5][2] = [{ id: 71 }];
+          args[6].push(71);
+          args[7]['a@x.com'] = [{ id: 81 }];
+          args[8].push(81);
+          throw new Error('commit failed');
+        });
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await service.processTransactionUpdateNotifications([
+          { entityId: 10, additionalData: { rejectedByUserId: 2 } },
+        ]);
+
+        expect(ctx.inAppNotifications).toEqual({});
+        expect(ctx.inAppReceiverIds).toEqual([]);
+        expect(ctx.emailNotifications).toEqual({});
+        expect(ctx.emailReceiverIds).toEqual([]);
+        errorSpy.mockRestore();
+      });
+
+      it('creates no rejection notifications for a plain update', async () => {
+        const { handle, sendNotify } = setup([inReview()]);
+
+        await service.processTransactionUpdateNotifications([{ entityId: 10 }]);
+
+        expect(handle).not.toHaveBeenCalled();
+        expect(sendNotify).toHaveBeenCalled();
+      });
+
+      it('ignores a rejectedByUserId that is not a number', async () => {
+        const { handle } = setup([inReview()]);
+
+        await service.processTransactionUpdateNotifications([
+          { entityId: 10, additionalData: { rejectedByUserId: '2' } } as any,
+        ]);
+
+        expect(handle).not.toHaveBeenCalled();
+      });
+
+      it('keeps going, and still pings, when one transaction fails', async () => {
+        const { handle, sendInApp, sendNotify } = setup([inReview(10), inReview(11)]);
+        handle.mockRejectedValueOnce(new Error('db down')).mockResolvedValueOnce(undefined);
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await expect(
+          service.processTransactionUpdateNotifications([
+            { entityId: 10, additionalData: { rejectedByUserId: 2 } },
+            { entityId: 11, additionalData: { rejectedByUserId: 2 } },
+          ]),
+        ).resolves.toBeUndefined();
+
+        expect(handle).toHaveBeenCalledTimes(2);
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('transaction 10'),
+          expect.any(Error),
+        );
+        expect(sendInApp).toHaveBeenCalled();
+        expect(sendNotify).toHaveBeenCalled();
+        errorSpy.mockRestore();
+      });
     });
   });
 

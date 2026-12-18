@@ -410,6 +410,22 @@ describe('ReviewersService', () => {
       expect(em.update).not.toHaveBeenCalled();
     });
 
+    it('emits a plain transaction update, not a status update, for a partial approval', async () => {
+      setupAcceptance([makeList({ threshold: 2, members: [{ accepted: true }] })]);
+
+      await service.submitReview(
+        1,
+        { accepted: true, signatures: [signAs(5, 1, true, undefined)] },
+        makeUser(),
+      );
+
+      expect(publisher.publish).toHaveBeenCalledTimes(1);
+      expect(publisher.publish).toHaveBeenCalledWith(
+        expect.stringMatching(/transaction\.update$/),
+        [{ entityId: 1 }],
+      );
+    });
+
     it('transitions when count exactly equals threshold', async () => {
       setupAcceptance([
         makeList({
@@ -463,7 +479,7 @@ describe('ReviewersService', () => {
   });
 
   describe('rejection notification', () => {
-    it('emits reviewer-rejection NATS event when reviewer rejects', async () => {
+    it('emits a transaction update naming the rejecter when a reviewer rejects', async () => {
       em.findOne.mockResolvedValueOnce(makeTransaction(TransactionStatus.READY_FOR_REVIEW));
       em.find.mockResolvedValueOnce([makeUserKey()]);
 
@@ -480,8 +496,31 @@ describe('ReviewersService', () => {
       );
 
       expect(publisher.publish).toHaveBeenCalledWith(
+        expect.stringMatching(/transaction\.update$/),
+        [{ entityId: 1, additionalData: { rejectedByUserId: makeUser().id } }],
+      );
+    });
+
+    it('emits only one event, and no separate reviewer-rejection event, when a reviewer rejects', async () => {
+      em.findOne.mockResolvedValueOnce(makeTransaction(TransactionStatus.READY_FOR_REVIEW));
+      em.find.mockResolvedValueOnce([makeUserKey()]);
+
+      setupPendingMembers([makeMember()]);
+
+      await service.submitReview(
+        1,
+        {
+          accepted: false,
+          note: 'bad tx',
+          signatures: [signAs(5, 1, false, 'bad tx')],
+        },
+        makeUser(),
+      );
+
+      expect(publisher.publish).toHaveBeenCalledTimes(1);
+      expect(publisher.publish).not.toHaveBeenCalledWith(
         expect.stringContaining('reviewer-rejection'),
-        expect.any(Array),
+        expect.anything(),
       );
     });
 

@@ -127,10 +127,25 @@ const activeTabs = computed(() => {
     rawTabItems = [...sharedTabs];
   }
 
-  const readyToApproveNotifications =
+  // A rejected transaction stays in review, so it sits under Ready for Review for a reviewer who
+  // still has a review to do and under In Progress for everyone else
+  const rejectedNotifications =
     networkFilteredNotifications.value?.filter(
-      nr => nr.notification.type === NotificationType.TRANSACTION_INDICATOR_REVIEW,
+      nr => nr.notification.type === NotificationType.TRANSACTION_INDICATOR_REJECTED,
     ) || [];
+  const rejectedPendingReview = rejectedNotifications.filter(
+    nr => nr.notification.additionalData?.reviewPending === true,
+  );
+  const rejectedInProgress = rejectedNotifications.filter(
+    nr => nr.notification.additionalData?.reviewPending !== true,
+  );
+
+  const readyForReviewNotifications = [
+    ...(networkFilteredNotifications.value?.filter(
+      nr => nr.notification.type === NotificationType.TRANSACTION_INDICATOR_REVIEW,
+    ) || []),
+    ...rejectedPendingReview,
+  ];
 
   const readyToSignNotifications =
     networkFilteredNotifications.value?.filter(
@@ -155,7 +170,10 @@ const activeTabs = computed(() => {
   rawTabItems.forEach(tab => {
     switch (tab.title) {
       case readyForReviewTitle:
-        tab.notifications = readyToApproveNotifications.length || undefined;
+        tab.notifications = readyForReviewNotifications.length || undefined;
+        break;
+      case inProgressTitle:
+        tab.notifications = rejectedInProgress.length || undefined;
         break;
       case readyToSignTitle:
         tab.notifications = readyToSignNotifications.length || undefined;

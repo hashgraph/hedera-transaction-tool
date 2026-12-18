@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { computed, ref } from 'vue';
 
-import { TransactionStatus } from '@shared/interfaces';
+import { NotificationType, TransactionStatus } from '@shared/interfaces';
 import { TransactionNodeCollection, type ITransactionNode } from '@shared/interfaces/ITransactionNode.ts';
 
 vi.mock('@renderer/stores/storeUser.ts', () => ({
@@ -20,10 +20,10 @@ vi.mock('@renderer/composables/useTransactionAudit.ts', () => ({
 }));
 
 vi.mock('@renderer/composables/useFilterNotifications.ts', () => ({
-  default: () => ({
+  default: vi.fn(() => ({
     filteredNotifications: ref([]),
     filteredNotificationIds: computed(() => []),
-  }),
+  })),
 }));
 
 vi.mock('@renderer/utils', () => ({
@@ -125,5 +125,21 @@ describe('TransactionNodeRow.vue badges', () => {
     );
     expect(wrapper.find('.badge.bg-warning').exists()).toBe(false);
     expect(wrapper.find('.badge.bg-danger').exists()).toBe(false);
+  });
+
+  test.each([
+    [TransactionNodeCollection.READY_FOR_REVIEW, true],
+    [TransactionNodeCollection.IN_PROGRESS, true],
+    [TransactionNodeCollection.READY_TO_SIGN, false],
+    [TransactionNodeCollection.READY_FOR_EXECUTION, false],
+    [TransactionNodeCollection.HISTORY, false],
+  ])('collection %s watches reviewer-rejection indicators: %s', async (collection, expected) => {
+    await mountRow({}, true, collection);
+
+    const { default: useFilterNotifications } = await import(
+      '@renderer/composables/useFilterNotifications.ts'
+    );
+    const types = vi.mocked(useFilterNotifications).mock.calls.at(-1)![1].value;
+    expect(types.includes(NotificationType.TRANSACTION_INDICATOR_REJECTED)).toBe(expected);
   });
 });
