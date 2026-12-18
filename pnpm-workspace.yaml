@@ -51,9 +51,9 @@ catalog:
   '@types/bcrypt': 6.0.0
   '@types/better-sqlite3': 9.6.0
   '@types/jest': 30.0.0
-  '@types/node': 26.6.11
+  '@types/node': 26.6.12
   '@types/semver': 7.8.0
-  argon2: 0.45.2
+  argon2: 0.45.3
   axios: 1.22.0
   bcrypt: 6.0.0
   bcryptjs: 3.0.3
