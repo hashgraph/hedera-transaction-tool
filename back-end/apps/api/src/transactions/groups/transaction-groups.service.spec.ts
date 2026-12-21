@@ -5,7 +5,14 @@ import { mock, mockDeep } from 'jest-mock-extended';
 
 import { ErrorCodes, TransactionSnapshotService } from '@app/common';
 import { emitTransactionStatusUpdate } from '@app/common/utils';
-import { Transaction, TransactionGroup, TransactionStatus, User, UserStatus } from '@entities';
+import {
+  Transaction,
+  TransactionGroup,
+  TransactionGroupItem,
+  TransactionStatus,
+  User,
+  UserStatus,
+} from '@entities';
 
 import { CancelFailureCode, CreateTransactionGroupDto } from '../dto';
 
@@ -268,6 +275,7 @@ describe('TransactionGroupsService', () => {
         tx_creator_key_user_id: 1,
         tx_creator_email: 'test@email.com',
         has_rejection: true,
+        has_pending_review: true,
       },
       {
         tx_id: 11,
@@ -293,8 +301,30 @@ describe('TransactionGroupsService', () => {
         tx_creator_key_user_id: 1,
         tx_creator_email: 'test@email.com',
         has_rejection: false,
+        has_pending_review: false,
       },
     ];
+
+    it('keeps hasRejection and hasPendingReview even though create() drops non-column fields', async () => {
+      dataSource.manager.findOne.mockResolvedValue(mockGroup);
+      dataSource.manager.query.mockResolvedValue(mockRows);
+      // TypeORM's create() copies only mapped columns into the nested transaction
+      dataSource.manager.create.mockImplementation(((entity: unknown, data: any) =>
+        entity === TransactionGroupItem
+          ? { ...data, transaction: { id: data.transaction.id } }
+          : { ...data }) as any);
+
+      const result = await service.getTransactionGroup(userWithKeys, 1, false);
+
+      expect(result.groupItems[0].transaction).toMatchObject({
+        hasRejection: true,
+        hasPendingReview: true,
+      });
+      expect(result.groupItems[1].transaction).toMatchObject({
+        hasRejection: false,
+        hasPendingReview: false,
+      });
+    });
 
     it('should throw BadRequestException if group is not found', async () => {
       dataSource.manager.findOne.mockResolvedValue(null);
@@ -332,6 +362,7 @@ describe('TransactionGroupsService', () => {
           status: 'PENDING',
           mirrorNetwork: 'testnet',
           hasRejection: true,
+          hasPendingReview: true,
         }),
       });
       expect(result.groupItems[1]).toMatchObject({

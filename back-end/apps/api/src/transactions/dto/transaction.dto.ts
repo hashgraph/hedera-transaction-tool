@@ -130,6 +130,9 @@ export class TransactionDto {
 
   @Expose()
   hasRejection?: boolean;
+
+  @Expose()
+  hasPendingReview?: boolean;
 }
 
 export class TransactionFullDto extends TransactionDto {

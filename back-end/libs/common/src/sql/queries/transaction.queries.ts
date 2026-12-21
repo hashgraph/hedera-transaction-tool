@@ -266,12 +266,6 @@ export function getTransactionNodesQuery(
               t.${sql.col(Transaction, 'transactionId')} AS sdk_transaction_id,
               t.${sql.col(Transaction, 'type')} AS transaction_type,
               t.${sql.col(Transaction, 'isManual')} AS is_manual,
-              CASE t.${sql.col(Transaction, 'status')}
-                  WHEN '${TransactionStatus.READY_FOR_REVIEW}' THEN 1
-                  WHEN '${TransactionStatus.WAITING_FOR_SIGNATURES}' THEN 2
-                  WHEN '${TransactionStatus.WAITING_FOR_EXECUTION}' THEN 3
-                  ELSE NULL
-              END AS tx_active_priority,
               ROW_NUMBER() OVER (
                 PARTITION BY gi.${sql.col(TransactionGroupItem, 'groupId')}
                 ORDER BY t.${sql.col(Transaction, 'createdAt')} DESC
@@ -286,7 +280,9 @@ export function getTransactionNodesQuery(
                    group_id,
                    COUNT(DISTINCT tx_status) AS distinct_statuses,
                    MAX(tx_status) AS uniform_status,
-                   MIN(tx_active_priority) AS min_active_priority,
+                   BOOL_OR(tx_status = '${TransactionStatus.READY_FOR_REVIEW}') AS has_in_review,
+                   BOOL_OR(tx_status = '${TransactionStatus.WAITING_FOR_SIGNATURES}') AS has_waiting_for_signatures,
+                   BOOL_OR(tx_status = '${TransactionStatus.WAITING_FOR_EXECUTION}') AS has_waiting_for_execution,
                    COUNT(DISTINCT tx_status_code) AS distinct_status_codes,
                    MAX(tx_status_code) AS uniform_status_code,
                    MIN(tx_valid_start) AS min_valid_start,
@@ -324,9 +320,12 @@ export function getTransactionNodesQuery(
           CASE
               WHEN rt.group_id IS NULL THEN rt.tx_status
               WHEN ga.distinct_statuses = 1 THEN ga.uniform_status
-              WHEN ga.min_active_priority = 1 THEN '${TransactionStatus.READY_FOR_REVIEW}'
-              WHEN ga.min_active_priority = 2 THEN '${TransactionStatus.WAITING_FOR_SIGNATURES}'
-              WHEN ga.min_active_priority = 3 THEN '${TransactionStatus.WAITING_FOR_EXECUTION}'
+              -- Review only finishes for some items of a group (a reviewer may check just a few of
+              -- 100+), so one item past review is enough to treat the group as past review; the
+              -- items still in review are marked on the group page.
+              WHEN ga.has_waiting_for_signatures THEN '${TransactionStatus.WAITING_FOR_SIGNATURES}'
+              WHEN ga.has_waiting_for_execution THEN '${TransactionStatus.WAITING_FOR_EXECUTION}'
+              WHEN ga.has_in_review THEN '${TransactionStatus.READY_FOR_REVIEW}'
               ELSE NULL
               END AS status,
           CASE
@@ -406,6 +405,7 @@ export interface TransactionGroupItemsRow {
   tx_creator_key_user_id: number;
   tx_creator_email: string;
   has_rejection: boolean;
+  has_pending_review: boolean;
 }
 
 export function getTransactionGroupItemsQuery(
@@ -422,6 +422,20 @@ export function getTransactionGroupItemsQuery(
   );
 
   const groupIdParam = addParam(groupId);
+
+  // Only the current user's own review counts; without a user there is nothing pending
+  const hasPendingReview = user
+    ? `EXISTS (
+          SELECT 1
+          FROM ${sql.table(TransactionReviewerList)} prl
+          JOIN ${sql.table(TransactionReviewerListMember)} prlm
+            ON prlm.${sql.col(TransactionReviewerListMember, 'listId')} = prl.${sql.col(TransactionReviewerList, 'id')}
+          WHERE prl.${sql.col(TransactionReviewerList, 'transactionId')} = t.${sql.col(Transaction, 'id')}
+            AND prlm.${sql.col(TransactionReviewerListMember, 'userId')} = ${addParam(user.id)}
+            AND prlm.${sql.col(TransactionReviewerListMember, 'actionedAt')} IS NULL
+            AND t.${sql.col(Transaction, 'status')} = '${TransactionStatus.READY_FOR_REVIEW}'
+      )`
+    : 'false';
 
   const text = `
     SELECT
@@ -454,7 +468,8 @@ export function getTransactionGroupItemsQuery(
             ON trlm.${sql.col(TransactionReviewerListMember, 'listId')} = trl.${sql.col(TransactionReviewerList, 'id')}
           WHERE trl.${sql.col(TransactionReviewerList, 'transactionId')} = t.${sql.col(Transaction, 'id')}
             AND trlm.${sql.col(TransactionReviewerListMember, 'accepted')} = false
-      ) AS has_rejection
+      ) AS has_rejection,
+      ${hasPendingReview} AS has_pending_review
     FROM ${sql.table(Transaction)} t
     INNER JOIN ${sql.table(TransactionGroupItem)} gi
       ON gi.${sql.col(TransactionGroupItem, 'transactionId')} = t.${sql.col(Transaction, 'id')}

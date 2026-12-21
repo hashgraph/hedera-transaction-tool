@@ -138,14 +138,19 @@ export class TransactionGroupsService {
         updatedAt: row.tx_updated_at,
       });
 
-      transaction.hasRejection = row.has_rejection;
-
-      return this.dataSource.manager.create(TransactionGroupItem, {
+      const item = this.dataSource.manager.create(TransactionGroupItem, {
         seq: row.gi_seq,
         groupId: id,
         transactionId: row.tx_id,
         transaction,
       });
+
+      // Not mapped columns, so create() drops them when it copies the nested transaction.
+      // Set them on the item's own transaction instead.
+      item.transaction.hasRejection = row.has_rejection;
+      item.transaction.hasPendingReview = row.has_pending_review;
+
+      return item;
     });
 
     if (group.groupItems.length === 0) {

@@ -187,6 +187,9 @@ export class Transaction {
 
   // Computed from a join (transaction-groups/transaction-nodes queries); not a DB column.
   hasRejection?: boolean;
+
+  // Group items only: the requesting user has not yet reviewed this transaction. Not a DB column.
+  hasPendingReview?: boolean;
 }
 
 export const transactionProperties: (keyof Transaction)[] = [
