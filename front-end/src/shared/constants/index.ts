@@ -35,6 +35,7 @@ export const WINDOW_STATE = 'window_state';
 export const SKIPPED_PERSONAL_SETUP = 'skipped_personal_setup';
 export const SKIPPED_ORGANIZATION_SETUP = 'skipped_organization_setup';
 export const GO_NEXT_AFTER_SIGN = 'go_next_after_sign';
+export const GO_NEXT_AFTER_REVIEW = 'go_next_after_review';
 
 /* Transaction tabs */
 export const draftsTitle = 'Drafts';

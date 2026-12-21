@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { defineComponent } from 'vue';
-import { flushPromises, mount } from '@vue/test-utils';
+import { defineComponent, reactive } from 'vue';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 
 import { type ITransactionFull, TransactionStatus } from '@shared/interfaces';
 import TransactionDetails from '@renderer/pages/TransactionDetails/TransactionDetails.vue';
+import { Transaction as SDKTransaction } from '@hiero-ledger/sdk';
 import { ToastManager } from '@renderer/utils/ToastManager.ts';
 import useWebsocketSubscription from '@renderer/composables/useWebsocketSubscription';
 import { getTransaction } from '@renderer/services/transactionService';
@@ -20,24 +21,28 @@ const { lookupMock, forgetMock, computeSignatureKeyMock, loggerErrorMock } = vi.
   loggerErrorMock: vi.fn(),
 }));
 
-const userStore = {
+// Pages from earlier tests must not react to the reactive stores below
+enableAutoUnmount(afterEach);
+
+const userStore = reactive({
   keyPairs: [] as unknown[],
   selectedOrganization: {
     userId: 1,
     serverUrl: 'https://org.example.com',
     admin: false,
   },
-};
+});
 
 const contactsStore = {
   contacts: [] as unknown[],
   getContact: () => undefined,
 };
 
-const notificationsStore = {
+// Reactive so a test can change the store while the page is mounted
+const notificationsStore = reactive({
   currentOrganizationNotifications: [] as unknown[],
   markAsReadIds: vi.fn().mockResolvedValue(undefined),
-};
+});
 
 const routerMock = {
   back: vi.fn(),
@@ -217,6 +222,18 @@ const makeOrgTransaction = (overrides: Partial<ITransactionFull> = {}): ITransac
     ...overrides,
   }) as ITransactionFull;
 
+// Children that need stores or utils this spec doesn't mock stay stubbed in every mount
+const pageStubs = {
+  TransactionDetailsHeader: true,
+  TransactionDetailsStatusStepper: true,
+  SignatureStatus: true,
+  UsersGroup: true,
+  ExpiringBadge: true,
+  AppLoader: true,
+  DateTimeString: true,
+  TransactionId: true,
+};
+
 const mountTransactionDetails = async (orgTransaction: ITransactionFull) => {
   lookupMock.mockResolvedValue(orgTransaction);
 
@@ -225,16 +242,7 @@ const mountTransactionDetails = async (orgTransaction: ITransactionFull) => {
       provide: {
         [ToastManager.injectKey]: toastManager,
       },
-      stubs: {
-        TransactionDetailsHeader: true,
-        TransactionDetailsStatusStepper: true,
-        SignatureStatus: true,
-        UsersGroup: true,
-        ExpiringBadge: true,
-        AppLoader: true,
-        DateTimeString: true,
-        TransactionId: true,
-      },
+      stubs: pageStubs,
     },
   });
 
@@ -343,6 +351,115 @@ describe('TransactionDetails.vue review warnings', () => {
     expect(
       toastManager.findEntry('Failed to load transaction 0.0.101@123456.0001', 'error'),
     ).toBeNull();
+  });
+
+  describe('reviewer rejection notifications', () => {
+    const rejection = (id: number, entityId: number) => ({
+      id,
+      notification: { type: 'TRANSACTION_INDICATOR_REJECTED', entityId },
+    });
+
+    beforeEach(() => {
+      notificationsStore.markAsReadIds.mockClear();
+      notificationsStore.currentOrganizationNotifications = [];
+    });
+
+    test('marks this transaction\'s rejection notifications read when it is opened', async () => {
+      notificationsStore.currentOrganizationNotifications = [
+        rejection(7, 101),
+        rejection(8, 999),
+        { id: 9, notification: { type: 'TRANSACTION_INDICATOR_REVIEW', entityId: 101 } },
+      ];
+
+      await mountTransactionDetails(
+        makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }),
+      );
+
+      expect(notificationsStore.markAsReadIds).toHaveBeenCalledWith([7]);
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalledWith(expect.arrayContaining([8]));
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalledWith(expect.arrayContaining([9]));
+    });
+
+    test('leaves the rejection unread when the transaction fails to load', async () => {
+      notificationsStore.currentOrganizationNotifications = [rejection(7, 101)];
+      lookupMock.mockRejectedValue(new Error('network blip'));
+
+      mount(TransactionDetails, {
+        global: {
+          provide: { [ToastManager.injectKey]: toastManager },
+          stubs: pageStubs,
+        },
+      });
+      await flushPromises();
+
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+    });
+
+    test('leaves the rejection unread when the transaction cannot be deserialized', async () => {
+      notificationsStore.currentOrganizationNotifications = [rejection(7, 101)];
+      vi.mocked(SDKTransaction.fromBytes).mockImplementationOnce(() => {
+        throw new Error('bad bytes');
+      });
+
+      await mountTransactionDetails(
+        makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }),
+      );
+
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+    });
+
+    test('does not clear another organization\'s rejection after an organization switch', async () => {
+      notificationsStore.currentOrganizationNotifications = [];
+      await mountTransactionDetails(
+        makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }),
+      );
+      notificationsStore.markAsReadIds.mockClear();
+
+      // The store flips to the new organization's notifications before the page unmounts
+      userStore.selectedOrganization = {
+        ...userStore.selectedOrganization,
+        serverUrl: 'https://other.example.com',
+      };
+      notificationsStore.currentOrganizationNotifications = [rejection(7, 101)];
+      await flushPromises();
+
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+      userStore.selectedOrganization.serverUrl = 'https://org.example.com';
+    });
+
+    test('keeps a load that finishes after an organization switch tied to its own organization', async () => {
+      let finishLoad!: (tx: ITransactionFull) => void;
+      lookupMock.mockReturnValue(new Promise<ITransactionFull>(resolve => (finishLoad = resolve)));
+      mount(TransactionDetails, {
+        global: {
+          provide: { [ToastManager.injectKey]: toastManager },
+          stubs: pageStubs,
+        },
+      });
+
+      // The selection moves to another organization while the lookup is still pending
+      userStore.selectedOrganization = {
+        ...userStore.selectedOrganization,
+        serverUrl: 'https://other.example.com',
+      };
+      notificationsStore.currentOrganizationNotifications = [rejection(7, 101)];
+      finishLoad(makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }));
+      await flushPromises();
+
+      expect(lookupMock).toHaveBeenCalledWith(101, 'https://org.example.com');
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+      userStore.selectedOrganization.serverUrl = 'https://org.example.com';
+    });
+
+    test('does not call markAsReadIds when there is no rejection for this transaction', async () => {
+      notificationsStore.currentOrganizationNotifications = [rejection(8, 999)];
+
+      await mountTransactionDetails(
+        makeOrgTransaction({ status: TransactionStatus.READY_FOR_REVIEW }),
+      );
+
+      expect(notificationsStore.markAsReadIds).not.toHaveBeenCalled();
+    });
   });
 
   test('shows no banner when there is no rejection and the transaction is not pending review', async () => {

@@ -9,6 +9,7 @@ import { generateTransactionCancelledContent } from '@app/common/templates/trans
 import { generateTransactionExecutedContent } from '@app/common/templates/transaction-executed';
 import { generateTransactionExpiredContent } from '@app/common/templates/transaction-expired';
 import { generateTransactionReadyForReviewContent } from '@app/common/templates/transaction-ready-for-review';
+import { generateTransactionReviewerRejectionContent } from '@app/common/templates/transaction-reviewer-rejection';
 
 export * from './api-key-revoked';
 export * from './layout';
@@ -18,6 +19,7 @@ export * from './transaction-cancelled';
 export * from './transaction-executed';
 export * from './transaction-ready-for-execution';
 export * from './transaction-ready-for-review';
+export * from './transaction-reviewer-rejection';
 export * from './transaction-waiting-for-signatures';
 export * from './user-registered';
 
@@ -39,6 +41,8 @@ export const generateEmailContent = (type: string | NotificationType, ...notific
       return generateTransactionExpiredContent(...notifications);
     case NotificationType.TRANSACTION_READY_FOR_REVIEW:
       return generateTransactionReadyForReviewContent(...notifications);
+    case NotificationType.TRANSACTION_REVIEWER_REJECTION:
+      return generateTransactionReviewerRejectionContent(...notifications);
     default:
       throw new Error(`Unknown email notification type: ${type}`);
   }

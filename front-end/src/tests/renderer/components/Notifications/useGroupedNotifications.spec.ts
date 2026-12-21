@@ -92,14 +92,14 @@ describe('useGroupedNotifications review notifications', () => {
 
   it('describes reviewer rejections and marks them read when clicked', async () => {
     mockNotifications.notifications = {
-      [serverUrl]: [receiver(NotificationType.TRANSACTION_REVIEWER_REJECTION)],
+      [serverUrl]: [receiver(NotificationType.TRANSACTION_INDICATOR_REJECTED)],
     };
     const { groupedNotifications } = useGroupedNotifications();
     const item = groupedNotifications.value[serverUrl]['mainnet'][0];
-    expect(item.content).toBe('Transaction rejected');
+    expect(item.content).toBe('Transaction rejected by reviewer');
     await item.action();
     expect(mockNotifications.markAsRead).toHaveBeenCalledWith(
-      NotificationType.TRANSACTION_REVIEWER_REJECTION,
+      NotificationType.TRANSACTION_INDICATOR_REJECTED,
     );
   });
 });

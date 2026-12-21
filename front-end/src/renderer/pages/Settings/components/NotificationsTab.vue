@@ -201,7 +201,7 @@ const handlePreferenceChange = (type: NotificationType, email: boolean) => {
             </div>
           </div>
           <p class="text-small text-secondary mt-1">
-            A reviewer rejected a transaction you created or are involved in.
+            A reviewer rejected a transaction you created.
           </p>
         </div>
 

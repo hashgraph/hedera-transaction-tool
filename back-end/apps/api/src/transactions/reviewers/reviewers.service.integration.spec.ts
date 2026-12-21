@@ -209,7 +209,7 @@ describe('ReviewersService - Integration', () => {
     expect(updatedTransaction.status).toBe(TransactionStatus.READY_FOR_REVIEW);
   });
 
-  it('rejects and emits reviewer-rejection without transitioning the transaction', async () => {
+  it('rejects and emits an update naming the rejecter without transitioning the transaction', async () => {
     const creator = await createUser('creator5@test.com');
     const creatorKey = await createUserKey(creator.id, 'creator-pub-key-5');
     const transactionHash = 'hash-5';
@@ -239,7 +239,9 @@ describe('ReviewersService - Integration', () => {
     });
     expect(updatedMember.accepted).toBe(false);
     expect(updatedMember.note).toBe('not valid');
-    expect(publisher.publish).toHaveBeenCalledWith(expect.stringContaining('reviewer-rejection'), expect.any(Array));
+    expect(publisher.publish).toHaveBeenCalledWith(expect.stringMatching(/transaction\.update$/), [
+      expect.objectContaining({ additionalData: { rejectedByUserId: expect.any(Number) } }),
+    ]);
   });
 
   it('only actions the pending membership tied to the submitted key, leaving a different list pending', async () => {

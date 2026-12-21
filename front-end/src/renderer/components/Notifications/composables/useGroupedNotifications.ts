@@ -125,9 +125,8 @@ export function useGroupedNotifications() {
         return `Transaction${suffix} failed`;
       case NotificationType.TRANSACTION_INDICATOR_EXPIRED:
         return `Transaction${suffix} expired`;
-      case NotificationType.TRANSACTION_APPROVAL_REJECTION:
-      case NotificationType.TRANSACTION_REVIEWER_REJECTION:
-        return `Transaction${suffix} rejected`;
+      case NotificationType.TRANSACTION_INDICATOR_REJECTED:
+        return `Transaction${suffix} rejected by reviewer`;
       case NotificationType.TRANSACTION_INDICATOR_CANCELLED:
         return `Transaction${suffix} cancelled`;
       case NotificationType.TRANSACTION_INDICATOR_ARCHIVED:
@@ -221,8 +220,7 @@ export function useGroupedNotifications() {
           await router.push({ name: 'transactions', query: { tab: historyTitle } });
         };
       case NotificationType.TRANSACTION_APPROVED:
-      case NotificationType.TRANSACTION_APPROVAL_REJECTION:
-      case NotificationType.TRANSACTION_REVIEWER_REJECTION:
+      case NotificationType.TRANSACTION_INDICATOR_REJECTED:
         return async () => {
           if (!(await selectOrganization())) return;
           await notificationsStore.markAsRead(notification.type);

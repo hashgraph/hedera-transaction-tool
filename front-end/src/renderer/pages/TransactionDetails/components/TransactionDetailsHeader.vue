@@ -8,7 +8,7 @@ import { useRouter } from 'vue-router';
 import { ToastManager } from '@renderer/utils/ToastManager';
 
 import { Transaction as SDKTransaction } from '@hiero-ledger/sdk';
-import { FEATURE_REVIEWER_ENABLED } from '@shared/constants';
+import { FEATURE_REVIEWER_ENABLED, GO_NEXT_AFTER_REVIEW } from '@shared/constants';
 
 import useUserStore from '@renderer/stores/storeUser';
 import useNetwork from '@renderer/stores/storeNetwork';
@@ -64,6 +64,8 @@ type ActionButton =
   | 'Approve'
   | 'Sign'
   | 'Sign & Next'
+  | 'Accept'
+  | 'Accept & Next'
   | 'Cancel'
   | 'Export'
   | 'Export (Transaction Tool 1.0)'
@@ -76,6 +78,8 @@ const reject: ActionButton = 'Reject';
 const approve: ActionButton = 'Approve';
 const sign: ActionButton = 'Sign';
 const signAndNext: ActionButton = 'Sign & Next';
+const acceptReview: ActionButton = 'Accept';
+const acceptReviewAndNext: ActionButton = 'Accept & Next';
 const schedule: ActionButton = 'Schedule';
 const cancel: ActionButton = 'Cancel';
 const remindSignersLabel: ActionButton = 'Remind Signers';
@@ -121,7 +125,8 @@ const appCache = AppCache.inject();
 const toastManager = ToastManager.inject();
 
 /* State */
-const visibleButtons = ref<ActionButton[]>([]);
+/* Every action available for the transaction; see `visibleButtons` for what is shown */
+const availableButtons = ref<ActionButton[]>([]);
 const isRefreshing = ref(false);
 const loadingStates = reactive<{ [key: string]: string | null }>({
   [reject]: null,
@@ -135,6 +140,8 @@ const showUnverifiedSignConfirm = ref(false);
 const transactionToSign = ref<ITransactionFull | null>(null);
 const signCreatorSignatureStatus = ref<CreatorSignatureStatus>('verified');
 const goNextAfterSign = ref(false);
+// Mirrors the Accept dropdown's choice, which the dropdown reports as soon as it changes
+const goNextAfterReview = ref(true);
 const approveStarted = ref(false);
 const isApproved = ref(false);
 const reviewStarted = ref(false);
@@ -175,6 +182,19 @@ const reviewState = computed(() => {
   };
 });
 
+// A review the user can act on is dealt with first, from its own buttons, so signing waits for
+// it. When they cannot act on it (no needed key on this device, or inconsistent review data) Sign
+// is shown, since signing during review is allowed and may be urgent.
+const reviewIsActionable = computed(
+  () => reviewState.value.active && !reviewState.value.blocked && !props.reviewBlocked,
+);
+
+const visibleButtons = computed(() =>
+  reviewIsActionable.value
+    ? availableButtons.value.filter(b => b !== sign)
+    : availableButtons.value,
+);
+
 const dropDownItems = computed(() =>
   visibleButtons.value.slice(1).map(item => ({ label: item, value: item })),
 );
@@ -211,6 +231,10 @@ const handleAction = async (value: ActionButton) => {
       } else {
         showUnverifiedSignConfirm.value = true;
       }
+      break;
+    case acceptReview:
+    case acceptReviewAndNext:
+      handleReview(true);
       break;
     case cancel:
       cancelStarted.value = true;
@@ -262,6 +286,28 @@ const didSign = async (signed: boolean) => {
   }
 };
 
+// What happens after a submitted review follows the Accept dropdown's choice, for Reject as well:
+// "Accept" stays and refreshes, "Accept & Next" moves on. With a list context that is the next
+// transaction, or back up to the list after the last one. Without one (for example from a
+// notification) there is no next, so the reviewer goes back to where they came from.
+const didReview = async (reviewed: boolean) => {
+  if (!reviewed || !goNextAfterReview.value) {
+    // Stay, and show the current state (also after a failed or interrupted review)
+    await props.onAction();
+    return;
+  }
+
+  if (nextTransaction.currentCollection !== null && nextTransaction.currentIndex !== -1) {
+    if (nextTransaction.hasNext) {
+      await nextTransaction.routeToNext(router);
+    } else {
+      await nextTransaction.routeUp(router);
+    }
+  } else {
+    router.back();
+  }
+};
+
 /* Watchers */
 watch(
   () => props.organizationTransaction,
@@ -292,7 +338,7 @@ watch(
     const publicKeysRequiredToSign = results[0].status === 'fulfilled' ? results[0].value : [];
     const shouldApprove = results[1].status === 'fulfilled' ? results[1].value : false;
 
-    visibleButtons.value = computeVisibleButtons(
+    availableButtons.value = computeVisibleButtons(
       transaction,
       publicKeysRequiredToSign,
       shouldApprove,
@@ -391,18 +437,17 @@ const computeVisibleButtons = (
             @click="handleReview(false)"
             >Reject
           </AppButton>
-          <AppButton
-            color="primary"
-            data-testid="button-accept-review"
+          <SplitSignButtonDropdown
+            :action-text="acceptReview"
+            :action-next-text="acceptReviewAndNext"
+            action-description="Accept this transaction"
+            action-next-description="Accept this transaction and navigate to the next element in the list. Rejecting does the same."
+            :claim-key="GO_NEXT_AFTER_REVIEW"
+            @update:go-to-next="goNextAfterReview = $event"
+            main-button-test-id="button-accept-review"
             :disabled="isRefreshing || reviewState.blocked || reviewBlocked"
-            class="extra-width"
             :style="reviewState.blocked ? 'pointer-events: none' : undefined"
-            type="button"
-            log-label="review-accept"
-            :log-metadata="{ transactionId: props.organizationTransaction?.id }"
-            @click="handleReview(true)"
-            >Accept
-          </AppButton>
+          />
         </div>
         <div v-if="visibleButtons.length > 0">
           <SplitSignButtonDropdown
@@ -470,7 +515,7 @@ const computeVisibleButtons = (
   <ReviewTransactionController
     v-model:activate="reviewStarted"
     :accepted="isReviewAccepted"
-    :callback="props.onAction"
+    :callback="didReview"
     :transaction="props.organizationTransaction"
   />
   <ExportTransactionToV2Controller

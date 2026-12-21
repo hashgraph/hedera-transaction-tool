@@ -21,12 +21,14 @@ import ActionController from '@renderer/components/ActionController/ActionContro
 import type { ActionReport } from '@renderer/components/ActionController/ActionReport';
 import AppButton from '@renderer/components/ui/AppButton.vue';
 import AppModal from '@renderer/components/ui/AppModal.vue';
+import AppTextArea from '@renderer/components/ui/AppTextArea.vue';
 
 /* Props */
 const props = defineProps<{
   transaction: ITransactionFull | null;
   accepted: boolean;
-  callback: () => Promise<void>;
+  // `reviewed` is true only once the review was actually submitted
+  callback: (reviewed: boolean) => Promise<void>;
 }>();
 const activate = defineModel<boolean>('activate', { required: true });
 
@@ -61,6 +63,7 @@ const handleNoteCancel = () => {
 };
 
 const handleSubmit = async (personalPassword: string | null): Promise<ActionReport | null> => {
+  let reviewed = false;
   try {
     if (props.transaction === null) throw new Error('Transaction is not available');
     assertUserLoggedIn(user.personal);
@@ -94,6 +97,7 @@ const handleSubmit = async (personalPassword: string | null): Promise<ActionRepo
       reviewNote,
       signatures,
     );
+    reviewed = true;
     toastManager.success(props.accepted ? 'Review accepted' : 'Review rejected');
     return null;
   } finally {
@@ -101,7 +105,7 @@ const handleSubmit = async (personalPassword: string | null): Promise<ActionRepo
     if (props.transaction && user.selectedOrganization) {
       transactionCache.forgetTransaction(props.transaction, user.selectedOrganization.serverUrl);
     }
-    await props.callback();
+    await props.callback(reviewed);
   }
 };
 
@@ -128,13 +132,15 @@ watch(startAction, value => {
       <p class="text-small text-secondary mt-3">
         A note is required. It is visible to everyone involved in this transaction.
       </p>
-      <textarea
+      <AppTextArea
         v-model="note"
-        class="form-control"
-        rows="3"
+        :filled="true"
+        auto-expand
+        :min-rows="2"
+        :max-rows="6"
         placeholder="Reason for rejection"
         data-testid="textarea-reject-note"
-      ></textarea>
+      />
       <div class="row mt-4">
         <div class="col-6">
           <AppButton color="borderless" type="button" class="w-100" @click="handleNoteCancel"

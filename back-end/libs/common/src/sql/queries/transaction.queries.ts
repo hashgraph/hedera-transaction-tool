@@ -416,7 +416,9 @@ export function getTransactionGroupItemsQuery(
   const { clause, values, addParam } = buildWhereClause(
     sql,
     undefined,
-    user ? { user, roles: { signer: true, creator: true, observer: true } } : undefined,
+    user
+      ? { user, roles: { signer: true, creator: true, observer: true, reviewer: true } }
+      : undefined,
   );
 
   const groupIdParam = addParam(groupId);
