@@ -23,6 +23,15 @@ const makeNotification = (network = 'mainnet', appUrl?: string) =>
   }) as unknown as Notification;
 
 describe('transaction-reviewer-rejection template', () => {
+  it('says "one or more" instead of a count when a notification belongs to a group', () => {
+    const n = makeNotification();
+    (n.additionalData as Record<string, unknown>).groupId = 3;
+
+    const result = generateTransactionReviewerRejectionContent(n);
+
+    expect(result).toContain('<strong>One or more</strong> transactions were rejected by a reviewer');
+  });
+
   beforeEach(() => jest.clearAllMocks());
 
   it('returns empty string and skips the layout when called with no notifications', () => {

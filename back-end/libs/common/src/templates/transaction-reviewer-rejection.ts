@@ -11,12 +11,18 @@ export const generateTransactionReviewerRejectionContent = (...notifications: No
 
   const count = notifications.length;
   const nounPhrase = count === 1 ? 'transaction was' : 'transactions were';
+  // Later rejections in the same group are not emailed, so a lone grouped item may be one of many
+  const inGroup = notifications.some(n => n.additionalData?.groupId != null);
   const breakdown = buildNetworkBreakdown(notifications);
 
   const intro = `
 ${emailBackendHeading(notifications[0].additionalData?.appUrl)}
 <p style="margin:0 0 16px;font-size:15px;line-height:26px;color:#444444;">
-  <strong>${count}</strong> ${nounPhrase} rejected by a reviewer.
+  ${
+    inGroup
+      ? '<strong>One or more</strong> transactions were rejected by a reviewer.'
+      : `<strong>${count}</strong> ${nounPhrase} rejected by a reviewer.`
+  }
 </p>
 ${breakdown ? `<p style="margin:0 0 16px;font-size:14px;line-height:24px;color:#666666;">
   ${breakdown}

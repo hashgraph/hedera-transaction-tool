@@ -33,6 +33,18 @@ describe('transaction-waiting-for-signatures templates', () => {
     jest.clearAllMocks();
   });
 
+  describe('grouped transactions', () => {
+    it('says "one or more" instead of a count when a notification belongs to a group', () => {
+      const n = makeNotification();
+      (n.additionalData as Record<string, unknown>).groupId = 3;
+
+      const result = generateTransactionWaitingForSignaturesContent(n);
+
+      expect(result).toContain('<strong>one or more</strong> transactions waiting for your signature');
+      expect(result).not.toContain('<strong>1</strong> transaction waiting');
+    });
+  });
+
   describe('empty input', () => {
     it('returns empty string when called with no arguments', () => {
       expect(generateTransactionWaitingForSignaturesContent()).toBe('');

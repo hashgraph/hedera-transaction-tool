@@ -48,6 +48,9 @@ const mockQueryBuilder = () => {
   qb.andWhere = jest.fn().mockReturnValue(qb);
   qb.withDeleted = jest.fn().mockReturnValue(qb);
   qb.getMany = jest.fn().mockResolvedValue([]);
+  qb.innerJoin = jest.fn().mockReturnValue(qb);
+  qb.select = jest.fn().mockReturnValue(qb);
+  qb.getRawMany = jest.fn().mockResolvedValue([]);
   return qb;
 };
 
@@ -2681,6 +2684,207 @@ describe('ReceiverService', () => {
         expect(sendInApp).toHaveBeenCalled();
         expect(sendNotify).toHaveBeenCalled();
         errorSpy.mockRestore();
+      });
+    });
+  });
+
+  describe('group notification coalescing', () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    describe('getUsersWithUnreadGroupIndicator', () => {
+      it('returns the users with an unread indicator in the group', async () => {
+        em.qb.getRawMany.mockResolvedValueOnce([{ userId: 2 }, { userId: '3' }]);
+
+        const result = await (service as any).getUsersWithUnreadGroupIndicator(
+          em,
+          7,
+          NotificationType.TRANSACTION_INDICATOR_SIGN,
+        );
+
+        expect([...result].sort()).toEqual([2, 3]);
+        expect(em.qb.andWhere).toHaveBeenCalledWith(expect.stringContaining("'groupId'"), {
+          groupId: '7',
+        });
+      });
+    });
+
+    describe('signer notifications in a group', () => {
+      const run = async (transaction: any, syncType: NotificationType, emailType: NotificationType) => {
+        jest.spyOn(service as any, 'deleteExistingIndicators').mockResolvedValue([]);
+        jest.spyOn(service as any, 'getNotificationReceiverIds').mockResolvedValue([2, 3]);
+        const unreadSpy = jest
+          .spyOn(service as any, 'getUsersWithUnreadGroupIndicator')
+          .mockResolvedValue(new Set([2]));
+        const createSpy = jest
+          .spyOn(service as any, 'createNotificationWithReceivers')
+          .mockResolvedValue([]);
+        jest.spyOn(service as any, 'collectEmailNotifications').mockImplementation(() => {});
+
+        await (service as any).handleTransactionStatusUpdateNotifications(
+          em,
+          transaction,
+          syncType,
+          emailType,
+          new Map(),
+          new Map(),
+          {},
+          {},
+          [],
+          {},
+          [],
+          new Map(),
+          transaction.id,
+        );
+        return { unreadSpy, createSpy };
+      };
+
+      it('withholds only the email from signers with an unread group indicator', async () => {
+        const tx = { id: 1, groupItem: { groupId: 7 } } as any;
+        const { unreadSpy, createSpy } = await run(
+          tx,
+          NotificationType.TRANSACTION_INDICATOR_SIGN,
+          NotificationType.TRANSACTION_WAITING_FOR_SIGNATURES,
+        );
+
+        expect(unreadSpy).toHaveBeenCalledWith(
+          em,
+          7,
+          NotificationType.TRANSACTION_INDICATOR_SIGN,
+        );
+        // The indicator is still created for everyone; only the email is withheld
+        expect(createSpy.mock.calls[0][6]).toBeUndefined();
+        expect(createSpy.mock.calls[1][6]).toEqual(new Set([2]));
+      });
+
+      it('does not look up unread indicators for transactions outside a group', async () => {
+        const { unreadSpy, createSpy } = await run(
+          { id: 1, groupItem: null } as any,
+          NotificationType.TRANSACTION_INDICATOR_SIGN,
+          NotificationType.TRANSACTION_WAITING_FOR_SIGNATURES,
+        );
+
+        expect(unreadSpy).not.toHaveBeenCalled();
+        expect(createSpy.mock.calls[0][6]).toBeUndefined();
+      });
+
+      it('does not suppress other indicator types or emails', async () => {
+        const { unreadSpy, createSpy } = await run(
+          { id: 1, groupItem: { groupId: 7 } } as any,
+          NotificationType.TRANSACTION_INDICATOR_EXECUTABLE,
+          NotificationType.TRANSACTION_READY_FOR_EXECUTION,
+        );
+
+        expect(unreadSpy).not.toHaveBeenCalled();
+        expect(createSpy.mock.calls[0][6]).toBeUndefined();
+        expect(createSpy.mock.calls[1][6]).toBeUndefined();
+      });
+    });
+
+    describe('createNotificationWithReceivers suppression', () => {
+      it('creates receivers only for users that are not suppressed', async () => {
+        jest.spyOn(service as any, 'getNotificationReceiverIds').mockResolvedValue([2, 3]);
+        const filterSpy = jest
+          .spyOn(service as any, 'filterReceiversByPreferenceForType')
+          .mockImplementation(async (...args: any[]) => [...(args[2] as Set<number>)]);
+        em.save.mockResolvedValue({ id: 9 });
+        jest.spyOn(service as any, 'createNotificationReceivers').mockResolvedValue([]);
+
+        await (service as any).createNotificationWithReceivers(
+          em,
+          { id: 1 } as any,
+          NotificationType.TRANSACTION_INDICATOR_SIGN,
+          undefined,
+          new Map(),
+          new Map(),
+          new Set([2]),
+        );
+
+        expect([...(filterSpy.mock.calls[0][2] as Set<number>)]).toEqual([3]);
+      });
+    });
+
+    describe('signing email routing inside a group', () => {
+      it('forwards the individual email for a WAITING_FOR_SIGNATURES group item', async () => {
+        const tx = {
+          id: 50,
+          transactionId: 'tx-50',
+          mirrorNetwork: 'testnet',
+          status: TransactionStatus.WAITING_FOR_SIGNATURES,
+          groupItem: { groupId: 9 },
+          deletedAt: null,
+        } as any;
+        const ctx = {
+          cache: new Map(), keyCache: new Map(),
+          transactionMap: new Map([[50, tx]]),
+          deletionNotifications: {}, inAppNotifications: {}, emailNotifications: {},
+          inAppReceiverIds: [], emailReceiverIds: [], affectedUsers: new Map(),
+        };
+        jest.spyOn(service as any, 'prepareEventContext').mockResolvedValue(ctx);
+        em.find.mockResolvedValueOnce([tx]);
+        const handlerSpy = jest
+          .spyOn(service as any, 'handleTransactionStatusUpdateNotifications')
+          .mockResolvedValue(undefined);
+        const groupHandlerSpy = jest
+          .spyOn(service as any, 'handleGroupEmailForLastTransaction')
+          .mockResolvedValue(undefined);
+
+        await service.processTransactionStatusUpdateNotifications([{ entityId: 50 } as any]);
+
+        expect(handlerSpy.mock.calls[0][3]).toBe(NotificationType.TRANSACTION_WAITING_FOR_SIGNATURES);
+        expect(groupHandlerSpy).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('rejection email for a group', () => {
+      const tx = {
+        id: 10,
+        transactionId: '0.0.1@1',
+        mirrorNetwork: 'testnet',
+        creatorKey: { userId: 1 },
+        status: TransactionStatus.READY_FOR_REVIEW,
+        groupItem: { groupId: 4 },
+        reviewerLists: [],
+      } as any;
+
+      const reject = async (creatorHasUnread: boolean) => {
+        jest
+          .spyOn(service as any, 'getUsersWithUnreadGroupIndicator')
+          .mockResolvedValue(new Set(creatorHasUnread ? [1] : []));
+        jest
+          .spyOn(service as any, 'filterReceiversByPreferenceForType')
+          .mockImplementation(async (...args: any[]) => [...(args[2] as Set<number>)]);
+        let id = 100;
+        em.save.mockImplementation(async (entity: any, value: any) =>
+          entity === Notification ? { ...value, id: id++ } : value,
+        );
+
+        await (service as any).handleReviewerRejectionNotifications(
+          em,
+          tx,
+          2,
+          false,
+          new Map<number, User>([[1, { id: 1, email: 'creator@x.com' } as any]]),
+          {},
+          [],
+          {},
+          [],
+        );
+      };
+
+      const savedTypes = () =>
+        em.save.mock.calls.filter(c => c[0] === Notification).map(c => (c[1] as any).type);
+
+      it('emails the creator for the first rejection in the group', async () => {
+        await reject(false);
+
+        expect(savedTypes()).toContain(NotificationType.TRANSACTION_REVIEWER_REJECTION);
+      });
+
+      it('skips the email while the creator has an unread rejection for the group', async () => {
+        await reject(true);
+
+        expect(savedTypes()).toContain(NotificationType.TRANSACTION_INDICATOR_REJECTED);
+        expect(savedTypes()).not.toContain(NotificationType.TRANSACTION_REVIEWER_REJECTION);
       });
     });
   });
