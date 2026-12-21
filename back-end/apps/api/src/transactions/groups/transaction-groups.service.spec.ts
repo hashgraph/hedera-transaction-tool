@@ -381,6 +381,7 @@ describe('TransactionGroupsService', () => {
 
       expect(transactionsService.getTransactionSignersForTransactions).not.toHaveBeenCalled();
       expect(transactionsService.getTransactionObserversForTransactions).not.toHaveBeenCalled();
+      expect(transactionsService.getReviewerListsForTransactions).not.toHaveBeenCalled();
     });
 
     it('should fetch and map signers and observers when full is true', async () => {
@@ -396,6 +397,9 @@ describe('TransactionGroupsService', () => {
 
       transactionsService.getTransactionSignersForTransactions.mockResolvedValue(mockSigners as any);
       transactionsService.getTransactionObserversForTransactions.mockResolvedValue(mockObservers as any);
+      transactionsService.getReviewerListsForTransactions.mockResolvedValue([
+        { transactionId: 11, id: 1, members: [] },
+      ] as any);
 
       const result = await service.getTransactionGroup(userWithKeys, 1, true);
 
@@ -408,8 +412,10 @@ describe('TransactionGroupsService', () => {
       expect(item1).not.toBeUndefined();
       expect(item1!.transaction.signers).toEqual([{ transactionId: 10, userId: 1 }]);
       expect(item1!.transaction.observers).toEqual([]);
+      expect(item1!.transaction.reviewerLists).toEqual([]);
 
       expect(item2).not.toBeUndefined();
+      expect(item2!.transaction.reviewerLists).toEqual([{ transactionId: 11, id: 1, members: [] }]);
       expect(item2!.transaction.signers).toEqual([{ transactionId: 11, userId: 2 }]);
       expect(item2!.transaction.observers).toEqual([{ transactionId: 11, userId: 4 }]);
     });
@@ -421,6 +427,7 @@ describe('TransactionGroupsService', () => {
 
       transactionsService.getTransactionSignersForTransactions.mockResolvedValue([]);
       transactionsService.getTransactionObserversForTransactions.mockResolvedValue([]);
+      transactionsService.getReviewerListsForTransactions.mockResolvedValue([]);
 
       const result = await service.getTransactionGroup(userWithKeys, 1, true);
 

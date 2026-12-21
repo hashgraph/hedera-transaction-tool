@@ -45,6 +45,7 @@ import {
   Transaction,
   TransactionEntity,
   TransactionObserver,
+  TransactionReviewerList,
   TransactionSigner,
   TransactionStatus,
   User,
@@ -1099,6 +1100,23 @@ export class TransactionsService {
     return this.entityManager.find(TransactionObserver, {
       where: {
         transactionId: In(transactionIds),
+      },
+    });
+  }
+
+  async getReviewerListsForTransactions(
+    transactionIds: number[],
+  ): Promise<TransactionReviewerList[]> {
+    if (!transactionIds.length) {
+      return [];
+    }
+
+    return this.entityManager.find(TransactionReviewerList, {
+      where: {
+        transactionId: In(transactionIds),
+      },
+      relations: {
+        members: { userKey: true },
       },
     });
   }
