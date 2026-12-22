@@ -114,7 +114,7 @@ overrides:
   "uuid@<11.1.1": "11.1.1"
   "flat-cache@6.1.24": "4.0.1"
   "image-size": "2.0.4"
-  "mysql2": "3.24.5"
+  "mysql2": "3.27.0"
   "node-abi": "4.38.0"
   "follow-redirects": "1.16.2"
   "minimatch@>=7.0.0": "11.0.7"
@@ -138,8 +138,14 @@ minimumReleaseAgeExclude:
 # tar 8 removed the Node-stream API that node-gyp relies on, and both parents still pin ^7,
 # so an override would break native rebuilds. We only extract official Electron/Node
 # tarballs at build time. Remove these once node-gyp and app-builder-lib support tar 8 (#3851).
+#
+# plist@3 (dev-only, via app-builder-lib and its @electron/* helpers, which pin ^3) has a
+# recursion advisory fixed in plist 5. A major-version override is untested against electron-builder,
+# and it only parses the Info.plist files of the official Electron binaries at build time.
+# Remove this once app-builder-lib supports plist 5.
 auditConfig:
   ignoreGhsas:
+    - GHSA-rwwr-mcmf-whxp
     - GHSA-25mm-r35j-6hgm
     - GHSA-3wwj-8j6r-q339
     - GHSA-4pf9-5fpx-xmr6
