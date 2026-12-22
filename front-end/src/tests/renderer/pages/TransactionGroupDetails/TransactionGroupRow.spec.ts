@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, test, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
 import {
   AccountCreateTransaction,
   Hbar,
@@ -10,13 +10,26 @@ import {
 import type { IGroupItem } from '@renderer/services/organization/transactionGroup';
 import { TransactionStatus, BackEndTransactionType } from '@shared/interfaces';
 import TransactionGroupRow from '@renderer/pages/TransactionGroupDetails/TransactionGroupRow.vue';
+import {
+  assertIsLoggedInOrganization,
+  isRequiredSigner,
+  isSignableTransaction,
+} from '@renderer/utils';
 
 vi.mock('@renderer/stores/storeUser.ts', () => ({
   default: () => ({ selectedOrganization: null }),
 }));
 vi.mock('@renderer/stores/storeNetwork.ts', () => ({ default: () => ({}) }));
 vi.mock('@renderer/caches/AppCache.ts', () => ({ AppCache: { inject: () => ({}) } }));
-vi.mock('@renderer/composables/useRevealed.ts', () => ({ default: vi.fn() }));
+vi.mock('@renderer/composables/useRevealed.ts', () => ({
+  default: vi.fn((_container: unknown, onRevealed: () => void) => onRevealed()),
+}));
+vi.mock('@renderer/utils', async importOriginal => ({
+  ...(await importOriginal<typeof import('@renderer/utils')>()),
+  assertIsLoggedInOrganization: vi.fn(),
+  isRequiredSigner: vi.fn(),
+  isSignableTransaction: vi.fn(),
+}));
 
 const groupItem = (transaction: Transaction): IGroupItem =>
   ({
@@ -134,7 +147,9 @@ describe('group transfer summary', () => {
       .addTokenTransfer('0.0.100', '0.0.2', -1)
       .addTokenTransfer('0.0.100', '0.0.3', 1)
       .addNftTransfer('0.0.101', 1, '0.0.2', '0.0.3');
-    expect(summary(render(transaction))).toBe('0.0.2 → 10 tℏ → 0.0.3 · Token transfers · NFT transfers');
+    expect(summary(render(transaction))).toBe(
+      '0.0.2 → 10 tℏ → 0.0.3 · Token transfers · NFT transfers',
+    );
   });
 
   test('does not describe a token-only transaction as having no transfers', () => {
@@ -207,9 +222,8 @@ describe('rejected badge', () => {
       return { ...actual, FEATURE_REVIEWER_ENABLED: reviewerEnabled };
     });
 
-    const { default: TransactionGroupRowFresh } = await import(
-      '@renderer/pages/TransactionGroupDetails/TransactionGroupRow.vue'
-    );
+    const { default: TransactionGroupRowFresh } =
+      await import('@renderer/pages/TransactionGroupDetails/TransactionGroupRow.vue');
 
     const item = groupItem(new AccountCreateTransaction());
     item.transaction.hasRejection = hasRejection;
@@ -217,7 +231,12 @@ describe('rejected badge', () => {
     return mount(TransactionGroupRowFresh, {
       props: { groupItem: item, rowIndex: 0 },
       global: {
-        stubs: { TransactionId: true, DateTimeString: true, SignSingleButton: true, AppButton: true },
+        stubs: {
+          TransactionId: true,
+          DateTimeString: true,
+          SignSingleButton: true,
+          AppButton: true,
+        },
       },
     });
   }
@@ -238,5 +257,156 @@ describe('rejected badge', () => {
   test('omits the Rejected badge when the flag is off even if hasRejection is true', async () => {
     const wrapper = await renderWithRejection(true, false);
     expect(wrapper.find('.badge.bg-danger').exists()).toBe(false);
+  });
+});
+
+describe('review markers', () => {
+  async function render(
+    status: TransactionStatus,
+    hasPendingReview: boolean | undefined,
+    statusCode?: number,
+  ) {
+    vi.resetModules();
+    vi.doMock('@shared/constants', async importOriginal => {
+      const actual = await importOriginal<typeof import('@shared/constants')>();
+      return { ...actual, FEATURE_REVIEWER_ENABLED: true };
+    });
+    const { default: TransactionGroupRowFresh } =
+      await import('@renderer/pages/TransactionGroupDetails/TransactionGroupRow.vue');
+
+    const item = groupItem(new AccountCreateTransaction());
+    item.transaction.status = status;
+    item.transaction.hasPendingReview = hasPendingReview;
+    item.transaction.statusCode = statusCode;
+
+    return mount(TransactionGroupRowFresh, {
+      props: { groupItem: item, rowIndex: 0 },
+      global: {
+        stubs: {
+          TransactionId: true,
+          DateTimeString: true,
+          SignSingleButton: true,
+          AppButton: true,
+        },
+      },
+    });
+  }
+
+  test('labels an item in review as IN REVIEW', async () => {
+    const wrapper = await render(TransactionStatus.READY_FOR_REVIEW, false);
+    expect(wrapper.get('[data-testid="td-transaction-node-transaction-status-0"]').text()).toBe(
+      'IN REVIEW',
+    );
+  });
+
+  test('shows REJECTED instead of IN REVIEW when a reviewer rejected, without a second badge', async () => {
+    const item = groupItem(new AccountCreateTransaction());
+    item.transaction.status = TransactionStatus.READY_FOR_REVIEW;
+    item.transaction.hasRejection = true;
+    vi.resetModules();
+    vi.doMock('@shared/constants', async importOriginal => {
+      const actual = await importOriginal<typeof import('@shared/constants')>();
+      return { ...actual, FEATURE_REVIEWER_ENABLED: true };
+    });
+    const { default: Fresh } =
+      await import('@renderer/pages/TransactionGroupDetails/TransactionGroupRow.vue');
+    const wrapper = mount(Fresh, {
+      props: { groupItem: item, rowIndex: 0 },
+      global: {
+        stubs: {
+          TransactionId: true,
+          DateTimeString: true,
+          SignSingleButton: true,
+          AppButton: true,
+        },
+      },
+    });
+
+    const status = wrapper.get('[data-testid="td-transaction-node-transaction-status-0"]');
+    expect(status.text()).toBe('REJECTED');
+    expect(status.find('.badge.bg-danger').exists()).toBe(true);
+    expect(wrapper.findAll('.badge.bg-danger')).toHaveLength(1);
+  });
+
+  test('status reads READY FOR REVIEW only when the user has a pending review', async () => {
+    const status = (w: Awaited<ReturnType<typeof render>>) =>
+      w.get('[data-testid="td-transaction-node-transaction-status-0"]');
+
+    const pending = await render(TransactionStatus.READY_FOR_REVIEW, true);
+    expect(status(pending).text()).toBe('READY FOR REVIEW');
+    expect(pending.find('[data-testid="badge-pending-review"]').exists()).toBe(false);
+
+    const done = await render(TransactionStatus.READY_FOR_REVIEW, false);
+    expect(status(done).text()).toBe('IN REVIEW');
+
+    const waiting = await render(TransactionStatus.WAITING_FOR_SIGNATURES, true);
+    expect(status(waiting).text()).toBe('READY FOR REVIEW');
+    expect(waiting.find('.badge.bg-warning').exists()).toBe(true);
+  });
+
+  test('does not show READY FOR REVIEW once the transaction has executed or left review', async () => {
+    const status = (w: Awaited<ReturnType<typeof render>>) =>
+      w.get('[data-testid="td-transaction-node-transaction-status-0"]').text();
+
+    expect(status(await render(TransactionStatus.WAITING_FOR_SIGNATURES, true, 22))).not.toBe(
+      'READY FOR REVIEW',
+    );
+    expect(status(await render(TransactionStatus.EXECUTED, true))).toBe('EXECUTED');
+  });
+});
+
+describe('sign button visibility', () => {
+  beforeEach(() => {
+    vi.mocked(assertIsLoggedInOrganization).mockReset();
+    vi.mocked(isRequiredSigner).mockReset().mockResolvedValue(false);
+    vi.mocked(isSignableTransaction).mockReset().mockResolvedValue(false);
+  });
+
+  const mountRow = async () => {
+    const wrapper = mount(TransactionGroupRow, {
+      props: { groupItem: groupItem(new AccountCreateTransaction()), rowIndex: 0 },
+      global: {
+        stubs: {
+          TransactionId: true,
+          DateTimeString: true,
+          SignSingleButton: true,
+          AppButton: true,
+        },
+      },
+    });
+    await flushPromises();
+    return wrapper.findComponent({ name: 'SignSingleButton' });
+  };
+
+  test('is not rendered for users who are not signers of the transaction', async () => {
+    expect((await mountRow()).exists()).toBe(false);
+    expect(isSignableTransaction).not.toHaveBeenCalled();
+  });
+
+  test('is rendered, and disabled, for a signer who cannot sign right now', async () => {
+    vi.mocked(isRequiredSigner).mockResolvedValue(true);
+
+    const button = await mountRow();
+
+    expect(button.exists()).toBe(true);
+    expect(button.attributes('disabled')).toBe('true');
+  });
+
+  test('is rendered and enabled for a signer who can sign', async () => {
+    vi.mocked(isRequiredSigner).mockResolvedValue(true);
+    vi.mocked(isSignableTransaction).mockResolvedValue(true);
+
+    const button = await mountRow();
+
+    expect(button.exists()).toBe(true);
+    expect(button.attributes('disabled')).toBe('false');
+  });
+
+  test('is not rendered when the signing status cannot be determined', async () => {
+    vi.mocked(assertIsLoggedInOrganization).mockImplementation(() => {
+      throw new Error('not logged in');
+    });
+
+    expect((await mountRow()).exists()).toBe(false);
   });
 });
