@@ -26,6 +26,26 @@ export * from './transfer-transaction.model';
 
 export const COUNCIL_ACCOUNTS = ['0.0.2', '0.0.50', '0.0.55'];
 
+/* Raw public keys the transaction requires, whether or not they have already signed */
+const getRequiredPublicKeys = async (
+  transaction: SDKTransaction,
+  organization: ConnectedOrganization | null,
+  mirrorNodeLink: string,
+  appCache: AppCache,
+): Promise<Set<string>> => {
+  const requiredKeys = await appCache.computeSignatureKey(
+    transaction,
+    organization,
+    mirrorNodeLink,
+  );
+
+  const required = new Set<string>();
+  requiredKeys.signatureKeys.forEach(key =>
+    flattenKeyList(key).forEach(flatKey => required.add(flatKey.toStringRaw())),
+  );
+  return required;
+};
+
 /* Returns only users PK required to sign */
 export const usersPublicRequiredToSign = async (
   transaction: SDKTransaction,
@@ -42,21 +62,13 @@ export const usersPublicRequiredToSign = async (
   /* Transaction signers' public keys */
   const signerPublicKeys = new Set([...transaction._signerPublicKeys]);
 
-  const requiredKeys = await appCache.computeSignatureKey(
+  const requiredKeys = await getRequiredPublicKeys(
     transaction,
     organization,
     mirrorNodeLink,
+    appCache,
   );
-
-  const requiredUnsignedKeys = new Set<string>();
-  requiredKeys.signatureKeys.forEach(key => {
-    flattenKeyList(key).forEach(flatKey => {
-      const rawKey = flatKey.toStringRaw();
-      if (!signerPublicKeys.has(rawKey)) {
-        requiredUnsignedKeys.add(rawKey);
-      }
-    });
-  });
+  const requiredUnsignedKeys = new Set([...requiredKeys].filter(key => !signerPublicKeys.has(key)));
 
   userKeys.forEach(userKey => {
     if (requiredUnsignedKeys.has(userKey.publicKey)) {
@@ -110,16 +122,11 @@ export const isRequiredSigner = async (
   if (organization.userKeys.length === 0) return false;
 
   try {
-    const sdkTransaction = SDKTransaction.fromBytes(hexToUint8Array(tx.transactionBytes));
-    const requiredKeys = await appCache.computeSignatureKey(
-      sdkTransaction,
+    const required = await getRequiredPublicKeys(
+      SDKTransaction.fromBytes(hexToUint8Array(tx.transactionBytes)),
       organization,
       mirrorNodeLink,
-    );
-
-    const required = new Set<string>();
-    requiredKeys.signatureKeys.forEach(key =>
-      flattenKeyList(key).forEach(flatKey => required.add(flatKey.toStringRaw())),
+      appCache,
     );
 
     return organization.userKeys.some(userKey => required.has(userKey.publicKey));
