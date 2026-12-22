@@ -1,4 +1,4 @@
-import type { IAdHocReviewers, ITransaction } from '@shared/interfaces';
+import type { IAdHocReviewers, ITransaction, ITransactionFull } from '@shared/interfaces';
 import axios from 'axios';
 import { axiosWithCredentials, commonRequestHandler } from '@renderer/utils';
 import { cancelTransaction } from './transaction';
@@ -17,6 +17,15 @@ export interface IGroupItem {
   seq: number;
   transactionId: number;
   transaction: ITransaction;
+}
+
+/** A group item fetched with `full`, whose transaction also carries signers, observers and reviewerLists */
+export interface IGroupItemFull extends Omit<IGroupItem, 'transaction'> {
+  transaction: ITransactionFull;
+}
+
+export interface IGroupFull extends Omit<IGroup, 'groupItems'> {
+  groupItems: IGroupItemFull[];
 }
 
 export interface IGroup {
@@ -103,9 +112,19 @@ export const cancelTransactionGroup = async (
 };
 
 /* Get transaction groups */
-export const getTransactionGroupById = async (serverUrl: string, id: number, full?: boolean) => {
+export function getTransactionGroupById(
+  serverUrl: string,
+  id: number,
+  full: true,
+): Promise<IGroupFull>;
+export function getTransactionGroupById(
+  serverUrl: string,
+  id: number,
+  full?: boolean,
+): Promise<IGroup>;
+export async function getTransactionGroupById(serverUrl: string, id: number, full?: boolean) {
   return commonRequestHandler(async () => {
-    const { data } = await axiosWithCredentials.get<IGroup>(
+    const { data } = await axiosWithCredentials.get<IGroup | IGroupFull>(
       `${serverUrl}/transaction-groups/${id}`,
       {
         withCredentials: true,
@@ -115,4 +134,4 @@ export const getTransactionGroupById = async (serverUrl: string, id: number, ful
 
     return data;
   }, 'Failed to get transaction groups');
-};
+}

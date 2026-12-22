@@ -66,6 +66,15 @@ describe('reviewGroupAsCreator', () => {
     vi.mocked(computeTransactionHash).mockImplementation(async (b: Uint8Array) => `h${b[0]}`);
   });
 
+  test('returns a message instead of throwing when the group cannot be fetched', async () => {
+    vi.mocked(getTransactionGroupById).mockRejectedValue(new Error('network'));
+
+    const result = await reviewGroupAsCreator(params(bytes));
+
+    expect(result).toMatch(/Could not load the new group/);
+    expect(submitTransactionReview).not.toHaveBeenCalled();
+  });
+
   test('accepts every item where the creator is a pending reviewer, from a single lookup', async () => {
     setGroup(id => full(id, USER_ID));
 
