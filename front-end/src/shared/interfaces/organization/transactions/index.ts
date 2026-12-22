@@ -111,6 +111,7 @@ export interface ITransaction {
   creatorEmail: string;
   groupItem?: IGroupItem;
   hasRejection?: boolean;
+  hasPendingReview?: boolean;
 }
 
 export interface ITransactionFull extends ITransaction {

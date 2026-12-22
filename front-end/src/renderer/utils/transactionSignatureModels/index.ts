@@ -1,4 +1,4 @@
-import { type ITransaction, type IUserKey, TransactionStatus } from '@shared/interfaces';
+import { type ITransaction, type IUserKey } from '@shared/interfaces';
 
 import { Transaction as SDKTransaction } from '@hiero-ledger/sdk';
 
@@ -6,6 +6,7 @@ import { flattenKeyList } from '../../services/keyPairService';
 import type { AppCache } from '@renderer/caches/AppCache';
 import type { ConnectedOrganization, LoggedInOrganization } from '@renderer/types';
 import { hexToUint8Array } from '@renderer/utils';
+import { isSignableStatus } from '@renderer/utils/transactionStatusGuards';
 
 export * from './account-create-transaction.model';
 export * from './account-update-transaction.model';
@@ -73,10 +74,7 @@ export const isSignableTransaction = async (
   organization: ConnectedOrganization & LoggedInOrganization,
 ): Promise<boolean> => {
   let result: boolean;
-  if (
-    tx.status === TransactionStatus.WAITING_FOR_SIGNATURES ||
-    tx.status === TransactionStatus.WAITING_FOR_EXECUTION
-  ) {
+  if (isSignableStatus(tx.status)) {
     const transactionBytes = hexToUint8Array(tx.transactionBytes);
     try {
       const sdkTransaction = SDKTransaction.fromBytes(transactionBytes);
@@ -95,4 +93,37 @@ export const isSignableTransaction = async (
     result = false;
   }
   return result;
+};
+
+/**
+ * Whether one of the user's keys is among the keys the transaction requires, whether or not it
+ * has already signed. Unlike isSignableTransaction this ignores status and existing signatures, so
+ * it separates users who are signers of the transaction from everyone else who can see it
+ * (creator, observers, reviewers).
+ */
+export const isRequiredSigner = async (
+  tx: ITransaction,
+  mirrorNodeLink: string,
+  appCache: AppCache,
+  organization: ConnectedOrganization & LoggedInOrganization,
+): Promise<boolean> => {
+  if (organization.userKeys.length === 0) return false;
+
+  try {
+    const sdkTransaction = SDKTransaction.fromBytes(hexToUint8Array(tx.transactionBytes));
+    const requiredKeys = await appCache.computeSignatureKey(
+      sdkTransaction,
+      organization,
+      mirrorNodeLink,
+    );
+
+    const required = new Set<string>();
+    requiredKeys.signatureKeys.forEach(key =>
+      flattenKeyList(key).forEach(flatKey => required.add(flatKey.toStringRaw())),
+    );
+
+    return organization.userKeys.some(userKey => required.has(userKey.publicKey));
+  } catch {
+    return false;
+  }
 };
