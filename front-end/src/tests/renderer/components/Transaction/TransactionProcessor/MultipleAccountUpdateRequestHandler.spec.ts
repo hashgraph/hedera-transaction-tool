@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   flags: { reviewer: false },
   sign: vi.fn(),
   freeze: vi.fn(),
+  reviewGroup: vi.fn(),
+  toast: { error: vi.fn(), success: vi.fn() },
 }));
 
 vi.mock('@shared/constants', async importOriginal => {
@@ -41,6 +43,14 @@ vi.mock('@renderer/services/organization', () => ({
   submitTransactionGroup: vi.fn(),
   getTransactionGroupById: vi.fn().mockResolvedValue({ groupItems: [] }),
   addObservers: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('@renderer/utils/ToastManager', () => ({
+  ToastManager: { inject: vi.fn(() => mocks.toast) },
+}));
+
+vi.mock('@renderer/services/reviewGroupAsCreator', () => ({
+  reviewGroupAsCreator: mocks.reviewGroup,
 }));
 
 vi.mock('@renderer/services/transactionService', () => ({ freeze: mocks.freeze }));
@@ -106,6 +116,8 @@ describe('MultipleAccountUpdateRequestHandler.vue', () => {
     mocks.sign.mockReset().mockImplementation((bytes: Uint8Array) => new Uint8Array([bytes[0]]));
     mocks.freeze.mockReset().mockImplementation(freezeBytes);
     mocks.flags.reviewer = false;
+    mocks.reviewGroup.mockReset().mockResolvedValue(null);
+    mocks.toast.error.mockReset();
   });
 
   test('freezes every item, signs the frozen bytes and submits those same bytes', async () => {
@@ -147,6 +159,40 @@ describe('MultipleAccountUpdateRequestHandler.vue', () => {
 
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(submitGroupMock).not.toHaveBeenCalled();
+  });
+
+  describe('creator review', () => {
+    const run = async () => {
+      const wrapper = mount(MultipleAccountUpdateRequestHandler, { props: { observers: [] } });
+      await (wrapper.vm as unknown as { handle: (r: unknown) => Promise<void> }).handle(
+        buildRequest(),
+      );
+    };
+
+    test('reviews every created item as the creator when the reviewer feature is on', async () => {
+      mocks.flags.reviewer = true;
+      await run();
+
+      expect(mocks.reviewGroup).toHaveBeenCalledTimes(1);
+      const args = mocks.reviewGroup.mock.calls[0][0];
+      expect(args.groupId).toBe(5);
+      expect(args.sentBytes).toHaveLength(2);
+      expect(mocks.toast.error).not.toHaveBeenCalled();
+    });
+
+    test('tells the user when some items could not be reviewed', async () => {
+      mocks.flags.reviewer = true;
+      mocks.reviewGroup.mockResolvedValue('Skipped your review of 1 transaction');
+      await run();
+
+      expect(mocks.toast.error).toHaveBeenCalledWith('Skipped your review of 1 transaction');
+    });
+
+    test('does not review when the reviewer feature is off', async () => {
+      await run();
+
+      expect(mocks.reviewGroup).not.toHaveBeenCalled();
+    });
   });
 
   describe('ad-hoc reviewers', () => {

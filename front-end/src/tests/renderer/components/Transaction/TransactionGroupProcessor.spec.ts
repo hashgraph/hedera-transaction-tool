@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   sign: vi.fn(),
   freeze: vi.fn(),
   submitGroup: vi.fn(),
+  reviewGroup: vi.fn(),
+  toast: { error: vi.fn(), success: vi.fn() },
 }));
 
 vi.mock('@shared/constants', async importOriginal => {
@@ -38,7 +40,11 @@ vi.mock('@renderer/composables/usePersonalPassword', () => ({
 }));
 
 vi.mock('@renderer/utils/ToastManager', () => ({
-  ToastManager: { inject: vi.fn(() => ({ error: vi.fn(), success: vi.fn() })) },
+  ToastManager: { inject: vi.fn(() => mocks.toast) },
+}));
+
+vi.mock('@renderer/services/reviewGroupAsCreator', () => ({
+  reviewGroupAsCreator: mocks.reviewGroup,
 }));
 
 vi.mock('@renderer/services/keyPairService', async importOriginal => ({
@@ -70,6 +76,7 @@ vi.mock('@renderer/services/organization', () => ({
 vi.mock('@renderer/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@renderer/utils')>()),
   assertUserLoggedIn: vi.fn(),
+  assertIsLoggedInOrganization: vi.fn(),
   isUserLoggedIn: vi.fn(() => true),
   isLoggedInOrganization: vi.fn(() => true),
   ableToSign: vi.fn(() => true),
@@ -139,6 +146,8 @@ describe('TransactionGroupProcessor.vue', () => {
     mocks.sign.mockReset().mockImplementation((bytes: Uint8Array) => new Uint8Array([bytes[0]]));
     mocks.freeze.mockReset().mockImplementation(freezeBytes);
     mocks.flags.reviewer = false;
+    mocks.reviewGroup.mockReset().mockResolvedValue(null);
+    mocks.toast.error.mockReset();
   });
 
   async function confirm(items: object[] = [buildItem(0), buildItem(1)]) {
@@ -217,12 +226,36 @@ describe('TransactionGroupProcessor.vue', () => {
       expect(second.transaction.observerUsers).toEqual([]);
     });
 
+    test('reviews every created item as the creator, with the frozen bytes that were sent', async () => {
+      await confirm();
+
+      expect(mocks.reviewGroup).toHaveBeenCalledTimes(1);
+      const args = mocks.reviewGroup.mock.calls[0][0];
+      expect(args.groupId).toBe(8);
+      expect(args.sentBytes).toHaveLength(2);
+      expect(args.sentBytes[0]).toEqual(await mocks.freeze.mock.results[0].value);
+      expect(mocks.toast.error).not.toHaveBeenCalled();
+    });
+
+    test('tells the user when some items could not be reviewed', async () => {
+      mocks.reviewGroup.mockResolvedValue('Skipped your review of 1 transaction');
+      await confirm();
+
+      expect(mocks.toast.error).toHaveBeenCalledWith('Skipped your review of 1 transaction');
+    });
+
     test('sends no reviewers for items added without any, such as CSV imports', async () => {
       await confirm([buildItem(0)]);
 
       const [item] = mocks.submitGroup.mock.calls[0][4];
       expect(item.transaction.reviewers).toBeUndefined();
     });
+  });
+
+  test('does not review as the creator when the feature is off', async () => {
+    await confirm();
+
+    expect(mocks.reviewGroup).not.toHaveBeenCalled();
   });
 
   test('sends no reviewer fields when the feature is off', async () => {

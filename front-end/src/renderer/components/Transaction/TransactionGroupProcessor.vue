@@ -31,6 +31,7 @@ import {
   getTransactionGroupById,
 } from '@renderer/services/organization';
 
+import { reviewGroupAsCreatorAndNotify } from '@renderer/services/reviewGroupAsCreatorAndNotify';
 import { FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 import { createTransactionId } from '@renderer/utils/sdk';
 
@@ -368,6 +369,16 @@ async function sendSignedTransactionsToOrganization() {
   const group: IGroup = await getTransactionGroupById(user.selectedOrganization.serverUrl, id, false);
 
   toastManager.success('Transaction submitted successfully');
+
+  if (FEATURE_REVIEWER_ENABLED) {
+    await reviewGroupAsCreatorAndNotify({
+      user,
+      toastManager,
+      groupId: id,
+      personalPassword,
+      sentBytes: frozenBytes,
+    });
+  }
 
   for (const groupItem of group.groupItems) {
     const results = await Promise.allSettled([
