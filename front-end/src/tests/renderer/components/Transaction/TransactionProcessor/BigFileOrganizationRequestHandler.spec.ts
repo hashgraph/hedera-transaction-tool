@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   flags: { reviewer: false },
   sign: vi.fn(),
   freeze: vi.fn(),
+  reviewGroup: vi.fn(),
+  toast: { error: vi.fn(), success: vi.fn() },
 }));
 
 vi.mock('@shared/constants', async importOriginal => {
@@ -49,6 +51,14 @@ vi.mock('@renderer/services/organization', () => ({
 vi.mock('@renderer/services/organization/transactionGroup', () => ({
   submitTransactionGroup: vi.fn(),
   getTransactionGroupById: vi.fn().mockResolvedValue({ groupItems: [] }),
+}));
+
+vi.mock('@renderer/services/reviewGroupAsCreator', () => ({
+  reviewGroupAsCreator: mocks.reviewGroup,
+}));
+
+vi.mock('@renderer/utils/ToastManager', () => ({
+  ToastManager: { inject: vi.fn(() => mocks.toast) },
 }));
 
 vi.mock('@renderer/services/transactionService', () => ({ freeze: mocks.freeze }));
@@ -124,6 +134,9 @@ describe('BigFileOrganizationRequestHandler.vue', () => {
     mocks.sign.mockReset().mockImplementation((bytes: Uint8Array) => new Uint8Array([bytes[0]]));
     mocks.freeze.mockReset().mockImplementation(freezeBytes);
     mocks.flags.reviewer = false;
+    mocks.reviewGroup.mockReset();
+    mocks.reviewGroup.mockResolvedValue(null);
+    mocks.toast.error.mockReset();
   });
 
   test('freezes the update and append items, signs the frozen bytes and submits those same bytes', async () => {
@@ -190,6 +203,24 @@ describe('BigFileOrganizationRequestHandler.vue', () => {
       expect(wrapper.emitted('transaction:group:submit:success')).toEqual([[3]]);
     });
 
+    test('reviews every item as the creator once the group is created', async () => {
+      const { done } = run({});
+      await done;
+
+      expect(mocks.reviewGroup).toHaveBeenCalledTimes(1);
+      const args = mocks.reviewGroup.mock.calls[0][0];
+      expect(args.groupId).toBe(3);
+      expect(args.sentBytes).toHaveLength(2);
+    });
+
+    test('tells the user when some items could not be reviewed', async () => {
+      mocks.reviewGroup.mockResolvedValue('Skipped your review of 1 transaction');
+      const { done } = run({});
+      await done;
+
+      expect(mocks.toast.error).toHaveBeenCalledWith('Skipped your review of 1 transaction');
+    });
+
     test('sends no ad-hoc reviewers when none were added', async () => {
       const { done } = run({ observers: [5] });
       await done;
@@ -198,6 +229,15 @@ describe('BigFileOrganizationRequestHandler.vue', () => {
         expect(item.transaction.reviewers).toBeUndefined();
       }
     });
+  });
+
+  test('does not review as the creator when the feature is off', async () => {
+    const wrapper = mount(BigFileOrganizationRequestHandler, { props: { observers: [] } });
+    await (wrapper.vm as unknown as { handle: (r: unknown) => Promise<void> }).handle(
+      buildRequest(),
+    );
+
+    expect(mocks.reviewGroup).not.toHaveBeenCalled();
   });
 
   test('sends none of the reviewer fields when the feature is off', async () => {

@@ -2651,6 +2651,31 @@ describe('TransactionsService', () => {
     });
   });
 
+  describe('getReviewerListsForTransactions', () => {
+    beforeEach(() => {
+      jest.resetAllMocks();
+    });
+
+    it('should return empty array if no transactionIds provided', async () => {
+      const result = await service.getReviewerListsForTransactions([]);
+      expect(result).toEqual([]);
+      expect(entityManager.find).not.toHaveBeenCalled();
+    });
+
+    it('should query reviewer lists with members and their keys', async () => {
+      const lists = [{ id: 1, transactionId: 10, members: [] }];
+      entityManager.find.mockResolvedValue(lists);
+
+      const result = await service.getReviewerListsForTransactions([10, 11]);
+
+      expect(entityManager.find).toHaveBeenCalledWith(TransactionReviewerList, {
+        where: { transactionId: In([10, 11]) },
+        relations: { members: { userKey: true } },
+      });
+      expect(result).toEqual(lists);
+    });
+  });
+
   describe('getTransactionObserversForTransactions', () => {
     beforeEach(() => {
       jest.resetAllMocks();

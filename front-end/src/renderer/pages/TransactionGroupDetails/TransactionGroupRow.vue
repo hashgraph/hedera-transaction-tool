@@ -15,6 +15,7 @@ import {
   getStatusFromCode,
   hexToUint8Array,
   isLoggedInOrganization,
+  isRequiredSigner,
   isSignableTransaction,
 } from '@renderer/utils';
 import useUserStore from '@renderer/stores/storeUser.ts';
@@ -45,6 +46,8 @@ const network = useNetwork();
 
 /* State */
 const canSign = ref(false);
+// Creators, observers and reviewers can open the group without being signers
+const isSigner = ref(false);
 const container = ref<HTMLElement | null>(null);
 
 /* Computed */
@@ -54,11 +57,32 @@ const creatorSignatureStatus = computed(() =>
     : 'verified',
 );
 
+/* In review with at least one rejection: the creator needs to see which items were rejected */
+const isRejectedInReview = computed(
+  () =>
+    FEATURE_REVIEWER_ENABLED &&
+    props.groupItem.transaction.status === TransactionStatus.READY_FOR_REVIEW &&
+    props.groupItem.transaction.hasRejection === true,
+);
+
+/* The user must/can still review this item (only while it hasn't been executed/finalized) */
+const canReview = computed(
+  () =>
+    FEATURE_REVIEWER_ENABLED &&
+    props.groupItem.transaction.hasPendingReview === true &&
+    !props.groupItem.transaction.statusCode &&
+    [TransactionStatus.READY_FOR_REVIEW, TransactionStatus.WAITING_FOR_SIGNATURES].includes(
+      props.groupItem.transaction.status,
+    ),
+);
+
 const itemStatusBadgeClass = computed((): string => {
   let result: string;
   const status = props.groupItem.transaction.status;
   const statusCode = props.groupItem.transaction.statusCode;
-  if (statusCode) {
+  if (canReview.value) {
+    result = 'bg-warning text-dark';
+  } else if (statusCode) {
     result = [0, 22, 104].includes(statusCode) ? 'bg-success' : 'bg-danger';
   } else {
     switch (status) {
@@ -76,6 +100,9 @@ const itemStatusBadgeClass = computed((): string => {
       case TransactionStatus.WAITING_FOR_SIGNATURES:
         result = canSign.value ? 'bg-info' : 'text-muted';
         break;
+      case TransactionStatus.READY_FOR_REVIEW:
+        result = isRejectedInReview.value ? 'bg-danger' : 'text-muted';
+        break;
       default:
         result = 'text-muted';
     }
@@ -88,7 +115,9 @@ const itemStatusLabel = computed((): string => {
   const status = props.groupItem.transaction.status;
   const statusCode = props.groupItem.transaction.statusCode;
 
-  if (statusCode) {
+  if (canReview.value) {
+    result = 'READY FOR REVIEW';
+  } else if (statusCode) {
     // Transaction has been executed
     result = getStatusFromCode(statusCode) ?? '';
   } else {
@@ -113,6 +142,9 @@ const itemStatusLabel = computed((): string => {
         break;
       case TransactionStatus.ARCHIVED:
         result = 'ARCHIVED';
+        break;
+      case TransactionStatus.READY_FOR_REVIEW:
+        result = isRejectedInReview.value ? 'REJECTED' : 'IN REVIEW';
         break;
       default:
         result = status;
@@ -147,15 +179,24 @@ const transactionSummary = computed(() => {
 /* Functions */
 const updateSigningStatus = async (): Promise<void> => {
   canSign.value = false;
+  isSigner.value = false;
   const tx = props.groupItem.transaction;
   try {
     assertIsLoggedInOrganization(user.selectedOrganization);
-    canSign.value = await isSignableTransaction(
+    isSigner.value = await isRequiredSigner(
       tx,
       network.mirrorNodeBaseURL,
       appCache,
       user.selectedOrganization,
     );
+    canSign.value =
+      isSigner.value &&
+      (await isSignableTransaction(
+        tx,
+        network.mirrorNodeBaseURL,
+        appCache,
+        user.selectedOrganization,
+      ));
   } catch {
     canSign.value = false;
   }
@@ -183,7 +224,11 @@ useRevealed(container, () => {
       <span v-if="props.groupItem.transaction.isManual" class="badge bg-info ms-3">Manual</span>
       <CreatorSignaturePill :status="creatorSignatureStatus" class="ms-2" />
       <span
-        v-if="FEATURE_REVIEWER_ENABLED && props.groupItem.transaction.hasRejection"
+        v-if="
+          FEATURE_REVIEWER_ENABLED &&
+          props.groupItem.transaction.hasRejection &&
+          !isRejectedInReview
+        "
         class="badge bg-danger ms-2"
         >Rejected</span
       >
@@ -207,6 +252,7 @@ useRevealed(container, () => {
     <td class="text-center">
       <div class="d-flex justify-content-center gap-4">
         <SignSingleButton
+          v-if="isSigner"
           :disabled="!canSign"
           :refresh-transaction="true"
           :transaction-id="props.groupItem.transactionId"

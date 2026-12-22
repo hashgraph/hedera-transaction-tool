@@ -25,6 +25,8 @@ import useUserStore from '@renderer/stores/storeUser';
 import useNetworkStore from '@renderer/stores/storeNetwork';
 
 import usePersonalPassword from '@renderer/composables/usePersonalPassword';
+import { ToastManager } from '@renderer/utils/ToastManager';
+import { reviewGroupAsCreatorAndNotify } from '@renderer/services/reviewGroupAsCreatorAndNotify';
 
 import { decryptPrivateKey, flattenKeyList } from '@renderer/services/keyPairService';
 import {
@@ -79,6 +81,9 @@ const emit = defineEmits<{
   (event: 'loading:begin'): void;
   (event: 'loading:end'): void;
 }>();
+
+/* Injected */
+const toastManager = ToastManager.inject();
 
 /* Stores */
 const user = useUserStore();
@@ -282,6 +287,7 @@ async function signGroupItems(groupItems: GroupItem[], description: string) {
     frozenItems.map(g => uint8ToHex(privateKey.sign(g.transactionBytes))),
     keyToSignWith,
     description,
+    personalPassword,
   );
 }
 
@@ -290,6 +296,7 @@ async function submitGroup(
   signature: string[],
   keyToSignWith: string,
   description: string,
+  personalPassword: string | null,
 ) {
   assertIsLoggedInOrganization(user.selectedOrganization);
 
@@ -325,7 +332,15 @@ async function submitGroup(
       true,
       apiGroupItems,
     );
-    if (!FEATURE_REVIEWER_ENABLED) {
+    if (FEATURE_REVIEWER_ENABLED) {
+      await reviewGroupAsCreatorAndNotify({
+        user,
+        toastManager,
+        groupId: id,
+        personalPassword,
+        sentBytes: groupItems.map(g => g.transactionBytes),
+      });
+    } else {
       const group = await getTransactionGroupById(user.selectedOrganization.serverUrl, id, false);
       await safeAwait(submitObservers(group));
     }

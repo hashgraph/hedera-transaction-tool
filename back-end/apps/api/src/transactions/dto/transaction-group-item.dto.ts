@@ -1,5 +1,5 @@
 import { Expose, Type } from 'class-transformer';
-import { TransactionDto } from './transaction.dto';
+import { TransactionFullDto } from './transaction.dto';
 import { TransactionGroupDto } from './transaction-group.dto';
 
 export class TransactionGroupItemDto {
@@ -17,6 +17,6 @@ export class TransactionGroupItemDto {
   seq!: number;
 
   @Expose()
-  @Type(() => TransactionDto)
-  transaction!: TransactionDto;
+  @Type(() => TransactionFullDto)
+  transaction!: TransactionFullDto;
 }

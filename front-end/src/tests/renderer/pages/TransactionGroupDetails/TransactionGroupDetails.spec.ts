@@ -8,8 +8,6 @@ import TransactionGroupDetails from '@renderer/pages/TransactionGroupDetails/Tra
 import {
   cancelTransactionGroup,
   getTransactionGroupById,
-  getUserShouldApprove,
-  sendApproverChoice,
 } from '@renderer/services/organization';
 import {
   getGroupCreatorSignatureStatus,
@@ -146,8 +144,6 @@ vi.mock('@renderer/services/organization', () => ({
   cancelTransactionGroup: vi.fn(),
   getTransactionById: vi.fn(),
   getTransactionGroupById: vi.fn(),
-  getUserShouldApprove: vi.fn(),
-  sendApproverChoice: vi.fn(),
 }));
 
 vi.mock('@renderer/services/keyPairService', () => ({
@@ -237,12 +233,8 @@ const executedGroupResponse = {
   ],
 };
 
-const mountGroupDetails = async (
-  group = groupResponse,
-  shouldApprove = false,
-) => {
+const mountGroupDetails = async (group = groupResponse) => {
   vi.mocked(getTransactionGroupById).mockResolvedValue(group as any);
-  vi.mocked(getUserShouldApprove).mockResolvedValue(shouldApprove);
 
   const wrapper = mount(TransactionGroupDetails, {
     global: {
@@ -527,25 +519,30 @@ describe('TransactionGroupDetails.vue', () => {
     });
   });
 
-  test('calls sendApproverChoice for each item when reject all is confirmed', async () => {
-    const wrapper = await mountGroupDetails(groupResponse, true);
+  describe('pending review', () => {
+    const withPending = (pending: boolean) => ({
+      ...groupResponse,
+      groupItems: groupResponse.groupItems.map(item => ({
+        ...item,
+        transaction: { ...item.transaction, hasPendingReview: pending },
+      })),
+    });
 
-    const form = wrapper.find('form');
-    const rejectButton = wrapper.get('[data-testid="button-reject-group"]');
-    const submitEvent = new Event('submit', { cancelable: true });
-    Object.defineProperty(submitEvent, 'submitter', { value: rejectButton.element });
-    form.element.dispatchEvent(submitEvent);
-    await flushPromises();
+    beforeEach(() => {
+      vi.mocked(isSignableTransaction).mockResolvedValue(true);
+    });
 
-    const approveController = wrapper.findComponent({ name: 'ApproveAllController' });
-    const modal = approveController.findComponent({ name: 'AppConfirmModal' });
-    const callback = modal.props('callback') as (() => Promise<void>) | null;
-    expect(typeof callback).toBe('function');
-    await callback?.();
-    await flushPromises();
+    test('still shows Sign All while the user has items to review', async () => {
+      const wrapper = await mountGroupDetails(withPending(true));
 
-    expect(sendApproverChoice).toHaveBeenCalledTimes(1);
-    expect(getTransactionGroupById).toHaveBeenCalledTimes(2);
+      expect(wrapper.find('[data-testid="button-sign-group"]').exists()).toBe(true);
+    });
+
+    test('shows Sign All when nothing is left for the user to review', async () => {
+      const wrapper = await mountGroupDetails(withPending(false));
+
+      expect(wrapper.find('[data-testid="button-sign-group"]').exists()).toBe(true);
+    });
   });
 
   test('shows error toast and still invokes callback when export all is triggered without key pairs', async () => {

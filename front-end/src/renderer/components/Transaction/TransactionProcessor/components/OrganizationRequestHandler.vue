@@ -18,14 +18,8 @@ import {
   addObservers,
   getTransactionById,
   submitTransaction,
-  submitTransactionReview,
 } from '@renderer/services/organization';
-import {
-  getPendingMemberships,
-  resolveAvailableReviewKeys,
-  signReviewAttestations,
-} from '@renderer/services/reviewerReviewService';
-import { computeTransactionHash } from '@renderer/utils/sdk';
+import { reviewTransactionAsCreator } from '@renderer/services/reviewTransactionAsCreator';
 import { ErrorCodes, FEATURE_REVIEWER_ENABLED } from '@shared/constants';
 
 import {
@@ -224,31 +218,20 @@ async function submit(publicKey: string, signature: string) {
 async function reviewAsCreator(id: number, sentBytes: Uint8Array) {
   assertUserLoggedIn(user.personal);
   assertIsLoggedInOrganization(user.selectedOrganization);
-  const created = await getTransactionById(user.selectedOrganization.serverUrl, id);
-  const pending = getPendingMemberships(created, user.selectedOrganization.userId);
-  if (pending.length === 0) return;
-
-  const available = resolveAvailableReviewKeys(pending, user.keyPairs);
-  if (available.length === 0) return;
-
-  // Only attest to the transaction we sent, not whatever the server now reports
-  const localHash = await computeTransactionHash(sentBytes);
-  if (localHash !== created.transactionHash) {
-    throw new Error('Skipped your review: the transaction hash returned by the server differs');
-  }
 
   const password = await getPasswordAsync();
   if (password === false) return;
 
-  const signatures = await signReviewAttestations(
-    created,
-    true,
-    null,
-    available,
-    user.personal.id,
-    password,
-  );
-  await submitTransactionReview(user.selectedOrganization.serverUrl, id, true, null, signatures);
+  const problem = await reviewTransactionAsCreator({
+    serverUrl: user.selectedOrganization.serverUrl,
+    transaction: await getTransactionById(user.selectedOrganization.serverUrl, id),
+    organizationUserId: user.selectedOrganization.userId,
+    personalUserId: user.personal.id,
+    personalPassword: password,
+    keyPairs: user.keyPairs,
+    sentBytes,
+  });
+  if (problem) toastManager.error(problem);
 }
 
 async function uploadObservers(id: number) {

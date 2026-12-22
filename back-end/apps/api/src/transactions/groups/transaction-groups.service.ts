@@ -138,14 +138,19 @@ export class TransactionGroupsService {
         updatedAt: row.tx_updated_at,
       });
 
-      transaction.hasRejection = row.has_rejection;
-
-      return this.dataSource.manager.create(TransactionGroupItem, {
+      const item = this.dataSource.manager.create(TransactionGroupItem, {
         seq: row.gi_seq,
         groupId: id,
         transactionId: row.tx_id,
         transaction,
       });
+
+      // Not mapped columns, so create() drops them when it copies the nested transaction.
+      // Set them on the item's own transaction instead.
+      item.transaction.hasRejection = row.has_rejection;
+      item.transaction.hasPendingReview = row.has_pending_review;
+
+      return item;
     });
 
     if (group.groupItems.length === 0) {
@@ -156,19 +161,22 @@ export class TransactionGroupsService {
 
     const transactionIds = group.groupItems.map(item => item.transactionId);
 
-    const [transactionSigners, transactionObservers] = await Promise.all([
+    const [transactionSigners, transactionObservers, reviewerLists] = await Promise.all([
       this.transactionsService.getTransactionSignersForTransactions(transactionIds),
       this.transactionsService.getTransactionObserversForTransactions(transactionIds),
+      this.transactionsService.getReviewerListsForTransactions(transactionIds),
     ]);
 
     const signerMap = this.groupBy(transactionSigners, s => s.transactionId);
     const observerMap = this.groupBy(transactionObservers, o => o.transactionId);
+    const reviewerListMap = this.groupBy(reviewerLists, l => l.transactionId);
 
     for (const groupItem of group.groupItems) {
       const txId = groupItem.transactionId;
 
       groupItem.transaction.signers = signerMap.get(txId) ?? [];
       groupItem.transaction.observers = observerMap.get(txId) ?? [];
+      groupItem.transaction.reviewerLists = reviewerListMap.get(txId) ?? [];
     }
 
     return group;

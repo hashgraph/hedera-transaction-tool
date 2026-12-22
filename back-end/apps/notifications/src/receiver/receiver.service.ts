@@ -374,6 +374,28 @@ export class ReceiverService {
     );
   }
 
+  /**
+   * Users who have an unread indicator of the given type for any transaction in the group.
+   * Matches on additionalData.groupId, the same field the client uses to clear a group's
+   * indicators when the group is opened, so anything counted here can be cleared there.
+   */
+  private async getUsersWithUnreadGroupIndicator(
+    entityManager: EntityManager,
+    groupId: number,
+    indicatorType: NotificationType,
+  ): Promise<Set<number>> {
+    const rows = await entityManager
+      .createQueryBuilder(NotificationReceiver, 'nr')
+      .innerJoin('nr.notification', 'n')
+      .select('DISTINCT nr.userId', 'userId')
+      .where('nr.isRead = false')
+      .andWhere('n.type = :indicatorType', { indicatorType })
+      .andWhere("(n.additionalData ->> 'groupId') = :groupId", { groupId: String(groupId) })
+      .getRawMany<{ userId: number }>();
+
+    return new Set(rows.map(r => Number(r.userId)));
+  }
+
   private async createNotificationWithReceivers(
     entityManager: EntityManager,
     transaction: Transaction,
@@ -381,14 +403,12 @@ export class ReceiverService {
     additionalData: NotificationAdditionalData | undefined,
     cache: Map<number, User>,
     keyCache: Map<string, UserKey>,
+    suppressedUserIds?: Set<number>,
   ): Promise<NotificationReceiver[]> {
     // Get all potential receiver IDs
-    const allReceiverUserIds = await this.getNotificationReceiverIds(
-      entityManager,
-      transaction,
-      notificationType,
-      keyCache,
-    );
+    const allReceiverUserIds = (
+      await this.getNotificationReceiverIds(entityManager, transaction, notificationType, keyCache)
+    ).filter(id => !suppressedUserIds?.has(id));
 
     // Filter by preferences BEFORE creating notification
     const receiverUserIds = await this.filterReceiversByPreferenceForType(
@@ -800,6 +820,12 @@ export class ReceiverService {
     try {
       const additionalData = this.buildAdditionalData(transaction);
 
+      // Signers who already have an unread sign indicator for this group were emailed about it and
+      // have not looked yet, so they are not emailed again. Indicators are still created per item
+      // so the tab counts stay accurate. Computed after this transaction's own indicators are
+      // deleted and before the new one is created.
+      let suppressedUserIds: Set<number> | undefined;
+
       if (syncType) {
         const deletedReceiverIds = await this.deleteExistingIndicators(entityManager, transaction);
 
@@ -810,6 +836,14 @@ export class ReceiverService {
           deletionNotifications[userId].push(receiverId);
           this.addAffectedUser(affectedUsers, userId, transactionId, groupId);
         });
+
+        if (groupId && syncType === NotificationType.TRANSACTION_INDICATOR_SIGN) {
+          suppressedUserIds = await this.getUsersWithUnreadGroupIndicator(
+            entityManager,
+            groupId,
+            NotificationType.TRANSACTION_INDICATOR_SIGN,
+          );
+        }
 
         const newReceivers = await this.createNotificationWithReceivers(
           entityManager,
@@ -836,6 +870,7 @@ export class ReceiverService {
           additionalData,
           cache,
           keyCache,
+          suppressedUserIds,
         );
 
         this.collectEmailNotifications(
@@ -1026,6 +1061,19 @@ export class ReceiverService {
     );
     const additionalData = this.buildAdditionalData(transaction);
 
+    // The creator is emailed once per group until they open it. Read before this transaction's own
+    // indicator is created below, so it only reflects earlier rejections.
+    const groupId = transaction.groupItem?.groupId;
+    const creatorAlreadyNotified = groupId
+      ? (
+          await this.getUsersWithUnreadGroupIndicator(
+            entityManager,
+            groupId,
+            NotificationType.TRANSACTION_INDICATOR_REJECTED,
+          )
+        ).has(creatorId)
+      : false;
+
     const inAppCandidates = new Set(
       [creatorId, ...reviewerUserIds].filter(id => id && id !== rejectedByUserId),
     );
@@ -1053,6 +1101,7 @@ export class ReceiverService {
 
     // Email goes to the creator only, unless they rejected it themselves
     if (emailsDisabled || !creatorId || creatorId === rejectedByUserId) return;
+    if (creatorAlreadyNotified) return;
 
     const emailUserIds = await this.filterReceiversByPreferenceForType(
       entityManager,
@@ -1251,13 +1300,18 @@ export class ReceiverService {
       const groupId = transaction.groupItem?.groupId;
       const emailType = emailsDisabled ? null : this.getEmailNotificationType(transaction.status);
 
-      // CANCELLED always fires an individual email even inside a group.
+      // CANCELLED and WAITING_FOR_SIGNATURES always fire individual emails even inside a group.
       // Null (unmapped) emailTypes are excluded from group email logic entirely.
       // All other non-CANCELLED group members suppress their individual email and
       // let the group email fire once every member of the same tier is settled.
       let txEmailType: NotificationType | null;
       if (emailType === null) {
         txEmailType = null;
+      } else if (emailType === NotificationType.TRANSACTION_WAITING_FOR_SIGNATURES) {
+        // Review can finish for only some of a group's items, so signers cannot wait for the whole
+        // group. The first reviewed item emails; later ones are suppressed per signer until the
+        // signer opens the group (see handleTransactionStatusUpdateNotifications).
+        txEmailType = emailType;
       } else if (groupId && emailType !== NotificationType.TRANSACTION_CANCELLED) {
         const groupTxs = groupTransactionCache.get(groupId) ?? [];
         const isLast = this.isLastInGroupToReachStage(transaction, emailType, groupTxs);

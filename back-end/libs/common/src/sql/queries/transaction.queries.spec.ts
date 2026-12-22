@@ -418,7 +418,7 @@ describe('getTransactionNodesForUser - Integration', () => {
       expect(result[0].status).toBe(TransactionStatus.WAITING_FOR_SIGNATURES);
     });
 
-    it('should prioritize READY_FOR_REVIEW over WAITING_FOR_SIGNATURES in a mixed group', async () => {
+    it('should treat a group as WAITING_FOR_SIGNATURES once any item is past review', async () => {
       const user = await createTestUserWithKeys(dataSource);
       const group = await createTestTransactionGroup(dataSource);
 
@@ -441,6 +441,57 @@ describe('getTransactionNodesForUser - Integration', () => {
       };
 
       const query = getTransactionNodesQuery(sqlBuilder, filters, user, signerRoles);
+      const result = await dataSource.query(query.text, query.values);
+
+      expect(result[0].status).toBe(TransactionStatus.WAITING_FOR_SIGNATURES);
+    });
+
+    it('should keep a group READY_FOR_REVIEW while every item is still in review', async () => {
+      const user = await createTestUserWithKeys(dataSource);
+      const group = await createTestTransactionGroup(dataSource);
+
+      for (const seq of [0, 1]) {
+        await createTestTransaction(dataSource, user, {
+          status: TransactionStatus.READY_FOR_REVIEW,
+          groupId: group.id,
+          seq,
+        });
+      }
+
+      const filters = {
+        statuses: [
+          TransactionStatus.READY_FOR_REVIEW,
+          TransactionStatus.WAITING_FOR_SIGNATURES,
+        ],
+      };
+
+      const query = getTransactionNodesQuery(sqlBuilder, filters, user, signerRoles);
+      const result = await dataSource.query(query.text, query.values);
+
+      expect(result[0].status).toBe(TransactionStatus.READY_FOR_REVIEW);
+    });
+
+    it('should show a group that is past review only for the items still in review in the review collection', async () => {
+      const user = await createTestUserWithKeys(dataSource);
+      const group = await createTestTransactionGroup(dataSource);
+
+      await createTestTransaction(dataSource, user, {
+        status: TransactionStatus.READY_FOR_REVIEW,
+        groupId: group.id,
+        seq: 0,
+      });
+      await createTestTransaction(dataSource, user, {
+        status: TransactionStatus.WAITING_FOR_SIGNATURES,
+        groupId: group.id,
+        seq: 1,
+      });
+
+      const query = getTransactionNodesQuery(
+        sqlBuilder,
+        { statuses: [TransactionStatus.READY_FOR_REVIEW] },
+        user,
+        signerRoles,
+      );
       const result = await dataSource.query(query.text, query.values);
 
       expect(result[0].status).toBe(TransactionStatus.READY_FOR_REVIEW);
@@ -913,6 +964,70 @@ describe('getTransactionNodesForUser - Integration', () => {
 
       const query = getTransactionGroupItemsQuery(sqlBuilder, group.id, reviewer);
       expect(await dataSource.query(query.text, query.values)).toHaveLength(1);
+    });
+  });
+
+  describe('getTransactionGroupItemsQuery - has_pending_review', () => {
+    const setup = async (status: TransactionStatus, accepted: boolean | null) => {
+      const creator = await createTestUserWithKeys(dataSource);
+      const reviewer = await createTestUserWithKeys(dataSource);
+      const other = await createTestUserWithKeys(dataSource);
+      const group = await createTestTransactionGroup(dataSource);
+      const transaction = await createTestTransaction(dataSource, creator, {
+        status,
+        groupId: group.id,
+        seq: 0,
+      });
+      const list = await createTestReviewerList(dataSource, transaction, { threshold: 1 });
+      await createTestReviewerListMember(dataSource, list, reviewer, { accepted });
+      await createTestReviewerListMember(dataSource, list, other, { accepted: null });
+      return { group, reviewer, creator };
+    };
+
+    const pendingFor = async (groupId: number, user: User) => {
+      const query = getTransactionGroupItemsQuery(sqlBuilder, groupId, user);
+      const result = await dataSource.query(query.text, query.values);
+      expect(result).toHaveLength(1);
+      return result[0].has_pending_review;
+    };
+
+    it('is true for a reviewer who has not acted while the transaction is in review', async () => {
+      const { group, reviewer } = await setup(TransactionStatus.READY_FOR_REVIEW, null);
+      expect(await pendingFor(group.id, reviewer)).toBe(true);
+    });
+
+    it('is false once the reviewer has accepted or rejected', async () => {
+      const accepted = await setup(TransactionStatus.READY_FOR_REVIEW, true);
+      expect(await pendingFor(accepted.group.id, accepted.reviewer)).toBe(false);
+
+      const rejected = await setup(TransactionStatus.READY_FOR_REVIEW, false);
+      expect(await pendingFor(rejected.group.id, rejected.reviewer)).toBe(false);
+    });
+
+    it('is false for users who are not on a reviewer list', async () => {
+      const { group, creator } = await setup(TransactionStatus.READY_FOR_REVIEW, null);
+      expect(await pendingFor(group.id, creator)).toBe(false);
+    });
+
+    it('is false for a query without a user', async () => {
+      const creator = await createTestUserWithKeys(dataSource);
+      const group = await createTestTransactionGroup(dataSource);
+      await createTestTransaction(dataSource, creator, {
+        status: TransactionStatus.EXECUTED,
+        groupId: group.id,
+        seq: 0,
+      });
+
+      const query = getTransactionGroupItemsQuery(sqlBuilder, group.id);
+      const result = await dataSource.query(query.text, query.values);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].has_pending_review).toBe(false);
+    });
+
+    it('is false once the transaction has left review', async () => {
+      const { group, reviewer } = await setup(TransactionStatus.WAITING_FOR_SIGNATURES, null);
+      expect(await pendingFor(group.id, reviewer)).toBe(false);
     });
   });
 

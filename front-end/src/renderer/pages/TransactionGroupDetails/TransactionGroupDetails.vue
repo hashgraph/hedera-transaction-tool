@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import type { IGroup, IGroupItem } from '@renderer/services/organization';
-import { getTransactionGroupById, getUserShouldApprove } from '@renderer/services/organization';
+import { getTransactionGroupById } from '@renderer/services/organization';
 import { createLogger } from '@renderer/utils/logger';
 import {
   BackEndTransactionType,
@@ -14,7 +14,7 @@ import { type _RouterClassic, useRouter } from 'vue-router';
 import { ToastManager } from '@renderer/utils/ToastManager';
 
 import { Transaction } from '@hiero-ledger/sdk';
-import { FEATURE_REVIEWER_ENABLED, TRANSACTION_ACTION } from '@shared/constants';
+import { TRANSACTION_ACTION } from '@shared/constants';
 
 import useUserStore from '@renderer/stores/storeUser';
 import useNetwork from '@renderer/stores/storeNetwork';
@@ -51,7 +51,6 @@ import CreatorSignatureConfirmModal from '@renderer/components/CreatorSignatureC
 import SignAllController from '@renderer/pages/TransactionGroupDetails/SignAllController.vue';
 import CancelAllController from '@renderer/pages/TransactionGroupDetails/CancelAllController.vue';
 import ExportAllController from '@renderer/pages/TransactionGroupDetails/ExportAllController.vue';
-import ApproveAllController from '@renderer/pages/TransactionGroupDetails/ApproveAllController.vue';
 import SplitSignButtonDropdown from '@renderer/components/SplitSignButtonDropdown.vue';
 import {
   sortFieldFromUrl,
@@ -64,18 +63,11 @@ import useStoredTablePreferences from '@renderer/composables/useStoredTablePrefe
 
 /* Types */
 type ActionButton =
-  | 'Reject All'
-  | 'Approve All'
-  | 'Sign All'
-  | 'Sign All & Next'
-  | 'Cancel All'
-  | 'Export All (Transaction Tool 1.0)';
+  'Sign All' | 'Sign All & Next' | 'Cancel All' | 'Export All (Transaction Tool 1.0)';
 
 const logger = createLogger('renderer.page.transactionGroupDetails');
 
 /* Misc */
-const reject: ActionButton = 'Reject All';
-const approve: ActionButton = 'Approve All';
 const sign: ActionButton = 'Sign All';
 const signAndNext: ActionButton = 'Sign All & Next';
 const cancel: ActionButton = 'Cancel All';
@@ -86,10 +78,8 @@ const defaultSorting: ITransactionNodeSort = {
   direction: 'asc',
 };
 
-const primaryButtons: ActionButton[] = [reject, approve, sign];
+const primaryButtons: ActionButton[] = [sign];
 const buttonsDataTestIds: { [key: string]: string } = {
-  [reject]: 'button-reject-group',
-  [approve]: 'button-approve-group',
   [sign]: 'button-sign-group',
   [cancel]: 'button-cancel-group',
   [exportName]: 'button-export-group',
@@ -137,7 +127,6 @@ const group = ref<IGroup | null>(null);
 const firstSignableGroupItem = ref<IGroupItem | null>(null);
 const sort = ref<ITransactionNodeSort>(stored.loadSort(sortFieldFromUrl, defaultSorting));
 
-const shouldApprove = ref(false);
 const isVersionMismatch = ref(false);
 
 const fullyLoaded = ref(false);
@@ -148,8 +137,6 @@ const fullyLoaded = ref(false);
 // out for a different (testid-less) element on every background refresh.
 const hasLoadedOnce = ref(false);
 const loadingStates = reactive<{ [key: string]: string | null }>({
-  [reject]: null,
-  [approve]: null,
   [sign]: null,
   [cancel]: null,
 });
@@ -162,8 +149,6 @@ const signCreatorSignatureStatus = ref<CreatorSignatureStatus>('verified');
 const goNextAfterSignAll = ref(false);
 const cancelAllStarted = ref(false);
 const exportAllStarted = ref(false);
-const approveAllStarted = ref(false);
-const isApproved = ref(false);
 
 /* Computed */
 const groupId = computed(() => {
@@ -245,9 +230,8 @@ const visibleButtons = computed(() => {
 
   if (!hasLoadedOnce.value) return buttons;
 
-  /* The order is important REJECT, APPROVE, SIGN, CANCEL, EXPORT */
-  FEATURE_REVIEWER_ENABLED && shouldApprove.value && buttons.push(reject, approve);
-  canSignAll.value && !(FEATURE_REVIEWER_ENABLED && shouldApprove.value) && buttons.push(sign);
+  /* The order is important SIGN, CANCEL, EXPORT */
+  canSignAll.value && buttons.push(sign);
   canCancelAll.value && buttons.push(cancel);
   buttons.push(exportName);
 
@@ -306,11 +290,6 @@ const didSignAll = async (groupId: number | null, signed: boolean) => {
 
 const handleAction = async (value: ActionButton) => {
   switch (value) {
-    case reject:
-    case approve:
-      approveAllStarted.value = true;
-      isApproved.value = value === approve;
-      break;
     case sign:
     case signAndNext:
       goNextAfterSignAll.value = value === signAndNext;
@@ -422,15 +401,6 @@ async function fetchGroup(id: string | number) {
             toastManager.error('Transaction version mismatch. Cannot sign all.');
             isVersionMismatch.value = true;
             break;
-          }
-
-          if (FEATURE_REVIEWER_ENABLED) {
-            shouldApprove.value =
-              shouldApprove.value ||
-              (await getUserShouldApprove(
-                user.selectedOrganization.serverUrl,
-                item.transaction.id,
-              ));
           }
         }
         fullyLoaded.value = true;
@@ -690,12 +660,6 @@ function sortGroupItems(): void {
 
             <CancelAllController
               v-model:activate="cancelAllStarted"
-              :callback="fetchGroup"
-              :groupOrId="group"
-            />
-            <ApproveAllController
-              v-model:activate="approveAllStarted"
-              :approved="isApproved"
               :callback="fetchGroup"
               :groupOrId="group"
             />

@@ -154,7 +154,7 @@ describe('OrganizationRequestHandler.vue – reviewers and observers on create',
     mocks.sign.mockClear();
     mocks.freeze.mockReset().mockImplementation(async (bytes: Uint8Array) => bytes);
     mocks.toastError.mockClear();
-    getTransactionByIdMock.mockReset().mockResolvedValue({ transactionHash: '0xaa' } as never);
+    getTransactionByIdMock.mockReset().mockResolvedValue({ id: 1, transactionHash: '0xaa' } as never);
     submitReviewMock.mockClear();
     mocks.computeTransactionHash.mockReset().mockResolvedValue('0xaa');
     mocks.getPendingMemberships.mockReset().mockReturnValue([]);
