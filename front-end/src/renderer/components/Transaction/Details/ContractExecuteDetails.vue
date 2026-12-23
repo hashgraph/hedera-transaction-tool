@@ -195,7 +195,7 @@ async function handleSaveContract() {
 
   isSaving.value = true;
   try {
-    const saved = await add({
+    await add({
       user_id: user.personal.id,
       network: network.network,
       contract_id: resolved.contractId,
@@ -204,7 +204,10 @@ async function handleSaveContract() {
       abi: JSON.stringify(verified.abi),
       verified: true,
     });
-    savedContracts.value = [...savedContracts.value, saved];
+    // re-read rather than append: the IPC result type isn't a single plain record
+    savedContracts.value = await getAll({
+      where: { user_id: user.personal.id, network: network.network },
+    });
     justSaved.value = true;
     toastManager.success('Smart contract saved!');
   } catch (error) {

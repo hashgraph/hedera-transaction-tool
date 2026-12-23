@@ -249,7 +249,8 @@ describe('ContractExecuteDetails.vue', () => {
 
     test('saves the verified contract when the button is clicked', async () => {
       verifiedLookupMock.mockResolvedValue(resolved());
-      addMock.mockResolvedValue(makeContract({ verified: true }));
+      addMock.mockResolvedValue(undefined);
+      getAllMock.mockResolvedValueOnce([]).mockResolvedValue([makeContract({ verified: true })]);
       const wrapper = await mountDetails(makeTx({ params: mintParams() }));
       await wrapper
         .get('[data-testid="button-contract-execute-details-save-contract"]')
@@ -268,6 +269,79 @@ describe('ContractExecuteDetails.vue', () => {
       expect(
         wrapper.find('[data-testid="button-contract-execute-details-save-contract"]').exists(),
       ).toBe(false);
+    });
+
+    test('shows an error and keeps the button when saving fails', async () => {
+      verifiedLookupMock.mockResolvedValue(resolved());
+      addMock.mockRejectedValue(new Error('disk full'));
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      await wrapper
+        .get('[data-testid="button-contract-execute-details-save-contract"]')
+        .trigger('click');
+      await flushPromises();
+      expect(toastError).toHaveBeenCalledWith('disk full');
+      expect(toastSuccess).not.toHaveBeenCalled();
+      expect(
+        wrapper.find('[data-testid="button-contract-execute-details-save-contract"]').exists(),
+      ).toBe(true);
+    });
+
+    test('uses the contract id as the nickname when Sourcify has no name', async () => {
+      verifiedLookupMock.mockResolvedValue(
+        resolved({ verified: { ...resolved().verified, name: '' } }),
+      );
+      addMock.mockResolvedValue(undefined);
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      await wrapper
+        .get('[data-testid="button-contract-execute-details-save-contract"]')
+        .trigger('click');
+      await flushPromises();
+      expect(addMock).toHaveBeenCalledWith(expect.objectContaining({ nickname: '0.0.1001' }));
+    });
+
+    test('says Sourcify does not cover the network on an unsupported network', async () => {
+      networkState.network = 'local-node';
+      try {
+        const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+        expect(verifiedLookupMock).not.toHaveBeenCalled();
+        expect(byId(wrapper, 'no-abi').text()).toContain("Sourcify doesn't cover this network");
+      } finally {
+        networkState.network = 'testnet';
+      }
+    });
+
+    test('shows the not-verified message when the lookup finds nothing', async () => {
+      verifiedLookupMock.mockResolvedValue(resolved({ verified: null }));
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(byId(wrapper, 'no-abi').text()).toContain('Not verified on Sourcify');
+    });
+
+    test('shows the checking message while the lookup is in flight', async () => {
+      verifiedLookupMock.mockReturnValue(new Promise(() => {}));
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(byId(wrapper, 'checking').exists()).toBe(true);
+    });
+
+    test('does not look up Sourcify without a contract id', async () => {
+      await mountDetails(new ContractExecuteTransaction());
+      expect(verifiedLookupMock).not.toHaveBeenCalled();
+    });
+
+    test('looks the new contract up again when the displayed transaction changes', async () => {
+      verifiedLookupMock.mockResolvedValue(resolved());
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(verifiedLookupMock).toHaveBeenCalledTimes(1);
+
+      await wrapper.setProps({
+        transaction: makeTx({ id: ContractId.fromString('0.0.2002'), params: mintParams() }),
+      });
+      await flushPromises();
+
+      expect(verifiedLookupMock).toHaveBeenCalledTimes(2);
+      expect(verifiedLookupMock).toHaveBeenLastCalledWith(
+        'testnet|0.0.2002',
+        'https://mirror.example',
+      );
     });
 
     test('does not offer saving when logged out', async () => {
