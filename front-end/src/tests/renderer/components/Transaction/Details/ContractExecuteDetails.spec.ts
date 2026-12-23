@@ -200,7 +200,9 @@ describe('ContractExecuteDetails.vue', () => {
     const hex = Buffer.from(params).toString('hex');
     const wrapper = await mountDetails(makeTx({ params }));
     expect(byId(wrapper, 'calldata-selector').text()).toBe(`0x${hex.slice(0, 8)}`);
-    const words = byId(wrapper, 'raw-calldata').findAll('p.ps-3');
+    const words = byId(wrapper, 'raw-calldata').findAll(
+      '[data-testid="p-contract-execute-details-calldata-word"]',
+    );
     expect(words).toHaveLength(4);
     expect(words.map(w => w.text()).join('')).toBe(hex.slice(8));
     words.forEach(w => expect(w.text()).toHaveLength(64));

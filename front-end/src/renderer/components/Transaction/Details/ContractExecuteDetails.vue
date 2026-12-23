@@ -355,7 +355,7 @@ watch([() => props.transaction, () => props.organizationTransaction], () => {
       <p
         v-if="abiSource && abi.length > 0"
         :class="[
-          'text-micro mt-1',
+          'text-micro mt-2 ps-3',
           abiSource.kind === 'imported' ? 'text-secondary' : 'text-success',
         ]"
         data-testid="p-contract-execute-details-abi-source"
@@ -371,24 +371,31 @@ watch([() => props.transaction, () => props.organizationTransaction], () => {
       </p>
 
       <div v-if="showRawCalldata" data-testid="p-contract-execute-details-raw-calldata">
-        <p :class="detailItemValueClass">Calldata:</p>
+        <p :class="detailItemValueClass">
+          Calldata:
+          <i
+            class="bi bi-copy cursor-pointer ms-2"
+            title="Copy calldata"
+            data-testid="button-contract-execute-details-copy-calldata"
+            @click="handleCopyCalldata"
+          ></i>
+        </p>
         <div class="font-monospace text-small text-break mt-1">
           <p class="text-semi-bold" data-testid="p-contract-execute-details-calldata-selector">
             0x{{ calldataSelector }}
           </p>
-          <p v-for="(word, index) in calldataWords" :key="index" class="ps-3">{{ word }}</p>
+          <p
+            v-for="(word, index) in calldataWords"
+            :key="index"
+            class="ps-3"
+            data-testid="p-contract-execute-details-calldata-word"
+          >
+            {{ word }}
+          </p>
         </div>
-        <AppButton
-          color="borderless"
-          size="small"
-          class="mt-1 px-0"
-          data-testid="button-contract-execute-details-copy-calldata"
-          @click="handleCopyCalldata"
-          >Copy calldata</AppButton
-        >
         <p
           v-if="decoded && decoded.args === null"
-          class="text-micro text-warning mt-1"
+          class="text-micro text-warning ps-3 mt-2"
           data-testid="p-contract-execute-details-args-note"
         >
           Array and tuple arguments aren't decoded yet.
@@ -397,14 +404,14 @@ watch([() => props.transaction, () => props.organizationTransaction], () => {
 
       <p
         v-if="!decoded && isCheckingSourcify"
-        class="text-small text-secondary mt-2"
+        class="text-small text-secondary ps-3 mt-2"
         data-testid="p-contract-execute-details-checking"
       >
         Checking Sourcify...
       </p>
       <p
         v-else-if="!decoded && abi.length === 0"
-        class="text-small text-warning mt-2"
+        class="text-small text-warning ps-3 mt-2"
         data-testid="p-contract-execute-details-no-abi"
       >
         <template v-if="sourcifyUnsupported">
@@ -417,13 +424,13 @@ watch([() => props.transaction, () => props.organizationTransaction], () => {
           Not verified on Sourcify - can't decode. Get the ABI from the creator and import it.
         </template>
       </p>
-      <p v-else-if="!decoded" class="text-small text-warning mt-2">
+      <p v-else-if="!decoded" class="text-small text-warning ps-3 mt-2">
         No function in the ABI matches this call - check before signing.
       </p>
 
       <p
         v-if="liveVerified?.isProxy"
-        class="text-micro text-warning mt-2"
+        class="text-micro text-warning ps-3 mt-2"
         data-testid="p-contract-execute-details-proxy"
       >
         Proxy contract: this decode may not match the current implementation.
