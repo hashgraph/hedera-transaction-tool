@@ -316,6 +316,14 @@ describe('ContractExecuteDetails.vue', () => {
       expect(byId(wrapper, 'no-abi').text()).toContain('Not verified on Sourcify');
     });
 
+    test('says the check failed, not "not verified", when the lookup errors', async () => {
+      verifiedLookupMock.mockRejectedValue(new Error('offline'));
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(byId(wrapper, 'no-abi').text()).toContain("Couldn't check Sourcify");
+      expect(byId(wrapper, 'no-abi').text()).not.toContain('Not verified');
+      expect(byId(wrapper, 'raw-calldata').exists()).toBe(true);
+    });
+
     test('shows the checking message while the lookup is in flight', async () => {
       verifiedLookupMock.mockReturnValue(new Promise(() => {}));
       const wrapper = await mountDetails(makeTx({ params: mintParams() }));

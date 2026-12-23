@@ -54,6 +54,8 @@ const resultErrorMessage = ref<string | null>(null);
 // Live Sourcify lookup, only done when the user has no saved ABI for this contract.
 const sourcifyState = ref<'idle' | 'loading' | 'done'>('idle');
 const resolvedContract = ref<ResolvedContract | null>(null);
+// The lookup itself failed (e.g. offline) - distinct from "looked up, and not verified".
+const sourcifyUnavailable = ref(false);
 const isSaving = ref(false);
 const justSaved = ref(false);
 
@@ -171,7 +173,8 @@ async function lookupSourcify(generation: number) {
   }
 
   sourcifyState.value = 'loading';
-  const { data } = await safeAwait(
+  sourcifyUnavailable.value = false;
+  const { data, error } = await safeAwait(
     verifiedContractCache.lookup(
       `${network.network}|${contractIdToReference(contractId)}`,
       network.mirrorNodeBaseURL,
@@ -183,6 +186,7 @@ async function lookupSourcify(generation: number) {
   }
 
   resolvedContract.value = data ?? null;
+  sourcifyUnavailable.value = Boolean(error);
   sourcifyState.value = 'done';
 }
 
@@ -296,6 +300,7 @@ watch([() => props.transaction, () => props.organizationTransaction], () => {
   callResultHex.value = null;
   resultErrorMessage.value = null;
   resolvedContract.value = null;
+  sourcifyUnavailable.value = false;
   justSaved.value = false;
   void lookupSourcify(generation);
   setTimeout(async () => await checkAndFetchContractResult(generation), 3000);
@@ -373,6 +378,9 @@ watch([() => props.transaction, () => props.organizationTransaction], () => {
       >
         <template v-if="sourcifyUnsupported">
           Sourcify doesn't cover this network - can't decode.
+        </template>
+        <template v-else-if="sourcifyUnavailable">
+          Couldn't check Sourcify - can't decode. Try again later or import the ABI.
         </template>
         <template v-else>
           Not verified on Sourcify - can't decode. Get the ABI from the creator and import it.
