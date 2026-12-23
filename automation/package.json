@@ -72,7 +72,7 @@
     "@types/k6": "2.4.1",
     "@types/node": "catalog:",
     "@types/pg": "8.23.1",
-    "glob": "15.0.3",
+    "glob": "15.0.9",
     "ts-loader": "catalog:",
     "tsx": "4.23.16",
     "typescript": "catalog:",
