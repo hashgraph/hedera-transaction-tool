@@ -128,6 +128,10 @@ const rawCalldataHex = computed(() => {
   const params = contractExecuteTransaction.value?.functionParameters;
   return params && params.length > 0 ? uint8ToHex(params) : null;
 });
+// Shown as the 4-byte selector followed by one 32-byte ABI word (64 hex chars) per line - ABI
+// encoding pads every value to a full word, so one unbroken string is very hard to read.
+const calldataSelector = computed(() => rawCalldataHex.value?.slice(0, 8) ?? '');
+const calldataWords = computed(() => rawCalldataHex.value?.slice(8).match(/.{1,64}/g) ?? []);
 const showRawCalldata = computed(
   () => rawCalldataHex.value !== null && (!decoded.value || decoded.value.args === null),
 );
@@ -188,6 +192,15 @@ async function lookupSourcify(generation: number) {
   resolvedContract.value = data ?? null;
   sourcifyUnavailable.value = Boolean(error);
   sourcifyState.value = 'done';
+}
+
+async function handleCopyCalldata() {
+  try {
+    await navigator.clipboard.writeText(`0x${rawCalldataHex.value}`);
+    toastManager.success('Calldata copied to clipboard');
+  } catch (error) {
+    toastManager.error(getErrorMessage(error, 'Failed to copy calldata to clipboard'));
+  }
 }
 
 async function handleSaveContract() {
@@ -358,8 +371,26 @@ watch([() => props.transaction, () => props.organizationTransaction], () => {
       </p>
 
       <div v-if="showRawCalldata" data-testid="p-contract-execute-details-raw-calldata">
-        <p :class="[detailItemValueClass, 'text-break']">Calldata: 0x{{ rawCalldataHex }}</p>
-        <p v-if="decoded && decoded.args === null" class="text-micro text-secondary mt-1">
+        <p :class="detailItemValueClass">Calldata:</p>
+        <div class="font-monospace text-small text-break mt-1">
+          <p class="text-semi-bold" data-testid="p-contract-execute-details-calldata-selector">
+            0x{{ calldataSelector }}
+          </p>
+          <p v-for="(word, index) in calldataWords" :key="index" class="ps-3">{{ word }}</p>
+        </div>
+        <AppButton
+          color="borderless"
+          size="small"
+          class="mt-1 px-0"
+          data-testid="button-contract-execute-details-copy-calldata"
+          @click="handleCopyCalldata"
+          >Copy calldata</AppButton
+        >
+        <p
+          v-if="decoded && decoded.args === null"
+          class="text-micro text-warning mt-1"
+          data-testid="p-contract-execute-details-args-note"
+        >
           Array and tuple arguments aren't decoded yet.
         </p>
       </div>
@@ -386,8 +417,8 @@ watch([() => props.transaction, () => props.organizationTransaction], () => {
           Not verified on Sourcify - can't decode. Get the ABI from the creator and import it.
         </template>
       </p>
-      <p v-else-if="!decoded" class="text-small text-secondary mt-2">
-        No function in the ABI matches this call.
+      <p v-else-if="!decoded" class="text-small text-warning mt-2">
+        No function in the ABI matches this call - check before signing.
       </p>
 
       <p

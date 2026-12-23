@@ -188,8 +188,55 @@ describe('ContractExecuteDetails.vue', () => {
     const params = idsParams();
     const wrapper = await mountDetails(makeTx({ params }));
     expect(byId(wrapper, 'function').text()).toBe('setIds(...)');
-    expect(wrapper.text()).toContain('Calldata: 0x');
-    expect(wrapper.text()).toContain(Buffer.from(params).toString('hex'));
+    expect(wrapper.text()).toContain('Calldata:');
+    expect(byId(wrapper, 'raw-calldata').text().replace(/\s+/g, '')).toContain(
+      `0x${Buffer.from(params).toString('hex')}`,
+    );
+    expect(byId(wrapper, 'args-note').classes()).toContain('text-warning');
+  });
+
+  test('splits calldata into the selector and one 32-byte word per line', async () => {
+    const params = idsParams();
+    const hex = Buffer.from(params).toString('hex');
+    const wrapper = await mountDetails(makeTx({ params }));
+    expect(byId(wrapper, 'calldata-selector').text()).toBe(`0x${hex.slice(0, 8)}`);
+    const words = byId(wrapper, 'raw-calldata').findAll('p.ps-3');
+    expect(words).toHaveLength(4);
+    expect(words.map(w => w.text()).join('')).toBe(hex.slice(8));
+    words.forEach(w => expect(w.text()).toHaveLength(64));
+  });
+
+  test('copies the full unbroken calldata to the clipboard', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+      const params = idsParams();
+      const wrapper = await mountDetails(makeTx({ params }));
+      await wrapper
+        .get('[data-testid="button-contract-execute-details-copy-calldata"]')
+        .trigger('click');
+      await flushPromises();
+      expect(writeText).toHaveBeenCalledWith(`0x${Buffer.from(params).toString('hex')}`);
+      expect(toastSuccess).toHaveBeenCalledWith('Calldata copied to clipboard');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test('shows an error when copying calldata fails', async () => {
+    vi.stubGlobal('navigator', {
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    });
+    try {
+      const wrapper = await mountDetails(makeTx({ params: idsParams() }));
+      await wrapper
+        .get('[data-testid="button-contract-execute-details-copy-calldata"]')
+        .trigger('click');
+      await flushPromises();
+      expect(toastError).toHaveBeenCalledWith('denied');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   test('says the call could not be matched when the selector is not in the ABI', async () => {
@@ -197,7 +244,9 @@ describe('ContractExecuteDetails.vue', () => {
     const wrapper = await mountDetails(makeTx({ params: other }));
     expect(byId(wrapper, 'function').exists()).toBe(false);
     expect(byId(wrapper, 'no-abi').exists()).toBe(false);
-    expect(wrapper.text()).toContain('No function in the ABI matches this call.');
+    expect(wrapper.text()).toContain(
+      'No function in the ABI matches this call - check before signing.',
+    );
   });
 
   test('shows raw calldata when no ABI is available', async () => {
@@ -206,14 +255,14 @@ describe('ContractExecuteDetails.vue', () => {
     const hex = Buffer.from(params).toString('hex');
     const wrapper = await mountDetails(makeTx({ params }));
     expect(byId(wrapper, 'no-abi').text()).toContain('Not verified on Sourcify');
-    expect(byId(wrapper, 'raw-calldata').text()).toContain(`Calldata: 0x${hex}`);
+    expect(byId(wrapper, 'raw-calldata').text().replace(/\s+/g, '')).toContain(`0x${hex}`);
   });
 
   test('shows raw calldata when the selector is not in the ABI', async () => {
     const other = new ContractFunctionParameters().addUint256(1)._build('burn');
     const hex = Buffer.from(other).toString('hex');
     const wrapper = await mountDetails(makeTx({ params: other }));
-    expect(byId(wrapper, 'raw-calldata').text()).toContain(`Calldata: 0x${hex}`);
+    expect(byId(wrapper, 'raw-calldata').text().replace(/\s+/g, '')).toContain(`0x${hex}`);
   });
 
   describe('live Sourcify lookup', () => {
