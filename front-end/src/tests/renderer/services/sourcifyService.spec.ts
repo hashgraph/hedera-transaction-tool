@@ -42,7 +42,7 @@ describe('sourcifyService', () => {
 
     expect(axios.get).toHaveBeenCalledWith(
       `https://sourcify.dev/server/v2/contract/${chainId}/${addr}`,
-      { params: { fields: 'abi,sources,compilation' }, signal: controller.signal },
+      { params: { fields: 'abi,compilation,proxyResolution,sources' }, signal: controller.signal },
     );
   });
 
@@ -73,6 +73,7 @@ describe('sourcifyService', () => {
         { path: 'contracts/A.sol', content: 'a' },
         { path: 'lib/B.sol', content: 'b' },
       ],
+      isProxy: false,
     });
     expect(vi.mocked(axios.get).mock.calls[0][1]?.signal).toBeUndefined();
   });
@@ -84,6 +85,18 @@ describe('sourcifyService', () => {
       match: 'match',
       abi: [],
       sources: [],
+      isProxy: false,
+    });
+  });
+
+  test('flags proxies and can skip sources', async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { abi: [], match: 'match', proxyResolution: { isProxy: true } },
+    });
+    const result = await getVerifiedContract(CommonNetwork.TESTNET, addr, undefined, false);
+    expect(result?.isProxy).toBe(true);
+    expect(vi.mocked(axios.get).mock.calls[0][1]?.params).toEqual({
+      fields: 'abi,compilation,proxyResolution',
     });
   });
 
@@ -108,7 +121,10 @@ describe('sourcifyService', () => {
   });
 
   test.each([
-    ['server error', new axios.AxiosError('x', '500', undefined, undefined, { status: 500 } as never)],
+    [
+      'server error',
+      new axios.AxiosError('x', '500', undefined, undefined, { status: 500 } as never),
+    ],
     ['network failure', new Error('offline')],
   ])('returns null and warns on %s so an outage never blocks the caller', async (_n, err) => {
     vi.mocked(axios.get).mockRejectedValue(err);

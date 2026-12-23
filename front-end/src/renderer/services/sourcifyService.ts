@@ -22,6 +22,7 @@ export interface VerifiedContract {
   match: 'exact_match' | 'match';
   abi: AbiItem[];
   sources: { path: string; content: string }[];
+  isProxy: boolean;
 }
 
 export const isSourcifySupported = (network: string) => network in CHAIN_IDS;
@@ -35,6 +36,7 @@ export const getVerifiedContract = async (
   network: string,
   evmAddress: string,
   controller?: AbortController,
+  includeSources = true,
 ): Promise<VerifiedContract | null> => {
   const chainId = CHAIN_IDS[network];
   if (!chainId) {
@@ -43,7 +45,9 @@ export const getVerifiedContract = async (
 
   try {
     const { data } = await axios.get(`${SOURCIFY_API}/contract/${chainId}/${evmAddress}`, {
-      params: { fields: 'abi,sources,compilation' },
+      params: {
+        fields: `abi,compilation,proxyResolution${includeSources ? ',sources' : ''}`,
+      },
       signal: controller?.signal,
     });
 
@@ -60,6 +64,7 @@ export const getVerifiedContract = async (
       match: data.match,
       abi: data.abi,
       sources,
+      isProxy: Boolean(data.proxyResolution?.isProxy),
     };
   } catch (error) {
     if (!axios.isCancel(error) && !(axios.isAxiosError(error) && error.response?.status === 404)) {
