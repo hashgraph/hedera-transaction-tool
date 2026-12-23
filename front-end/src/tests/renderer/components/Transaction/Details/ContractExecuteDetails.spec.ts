@@ -401,6 +401,41 @@ describe('ContractExecuteDetails.vue', () => {
       );
     });
 
+    test('drops a lookup that finishes after the displayed transaction changed', async () => {
+      let resolveFirst: (v: unknown) => void = () => {};
+      verifiedLookupMock
+        .mockReturnValueOnce(new Promise(r => (resolveFirst = r)))
+        .mockResolvedValue(resolved({ contractId: '0.0.2002', verified: null }));
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+
+      await wrapper.setProps({
+        transaction: makeTx({ id: ContractId.fromString('0.0.2002'), params: mintParams() }),
+      });
+      await flushPromises();
+
+      resolveFirst(resolved());
+      await flushPromises();
+
+      // the stale (first) result must not decode the call for the new transaction
+      expect(byId(wrapper, 'function').exists()).toBe(false);
+      expect(byId(wrapper, 'no-abi').text()).toContain('Not verified on Sourcify');
+    });
+
+    test('ignores a second click on Save while the first save is still running', async () => {
+      verifiedLookupMock.mockResolvedValue(resolved());
+      let finishAdd: (v?: unknown) => void = () => {};
+      addMock.mockReturnValue(new Promise(r => (finishAdd = r)));
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      const button = '[data-testid="button-contract-execute-details-save-contract"]';
+
+      await wrapper.get(button).trigger('click');
+      await wrapper.get(button).trigger('click');
+      finishAdd();
+      await flushPromises();
+
+      expect(addMock).toHaveBeenCalledTimes(1);
+    });
+
     test('does not offer saving when logged out', async () => {
       userState.personal = null;
       verifiedLookupMock.mockResolvedValue(resolved());
