@@ -13,6 +13,7 @@ import { createLogger } from '@renderer/utils';
 import { TokenByIdCache } from '@renderer/caches/mirrorNode/TokenByIdCache';
 import { RegisteredNodeByIdCache } from '@renderer/caches/mirrorNode/RegisteredNodeByIdCache';
 import { ContractResultByTransactionIdCache } from '@renderer/caches/mirrorNode/ContractResultByTransactionIdCache.ts';
+import { VerifiedContractByReferenceCache } from '@renderer/caches/mirrorNode/VerifiedContractByReferenceCache.ts';
 
 export class AppCache {
   private static readonly injectKey = Symbol();
@@ -26,6 +27,7 @@ export class AppCache {
   public readonly mirrorTokenById = new TokenByIdCache();
   public readonly mirrorRegisteredNodeById = new RegisteredNodeByIdCache();
   public readonly mirrorContractResultByTransactionId = new ContractResultByTransactionIdCache();
+  public readonly verifiedContractByReference = new VerifiedContractByReferenceCache();
 
   // Backend
   public readonly backendTransaction = new BackendTransactionCache();

@@ -26,13 +26,24 @@ vi.mock('@renderer/stores/storeNetwork', () => ({ default: () => networkState })
 const getAllMock = vi.fn();
 vi.mock('@renderer/services/smartContractsService', () => ({
   getAll: (...args: unknown[]) => getAllMock(...args),
+  add: (...args: unknown[]) => addMock(...args),
 }));
+
+const addMock = vi.fn();
+const toastSuccess = vi.fn();
+const toastError = vi.fn();
+vi.mock('@renderer/utils/ToastManager', () => ({
+  ToastManager: { inject: () => ({ success: toastSuccess, error: toastError }) },
+}));
+
+const verifiedLookupMock = vi.fn();
 
 const lookupMock = vi.fn();
 vi.mock('@renderer/caches/AppCache.ts', () => ({
   AppCache: {
     inject: () => ({
       mirrorContractResultByTransactionId: { lookup: (...args: unknown[]) => lookupMock(...args) },
+      verifiedContractByReference: { lookup: (...args: unknown[]) => verifiedLookupMock(...args) },
     }),
   },
 }));
@@ -110,6 +121,7 @@ describe('ContractExecuteDetails.vue', () => {
     userState.personal = { isLoggedIn: true, id: 'u1' };
     getAllMock.mockResolvedValue([makeContract()]);
     lookupMock.mockResolvedValue(null);
+    verifiedLookupMock.mockResolvedValue(null);
   });
 
   test('renders nothing for a non ContractExecute transaction', async () => {
@@ -128,7 +140,9 @@ describe('ContractExecuteDetails.vue', () => {
 
   test('shows a genuine (non-long-zero) EVM-backed contract id as "0x...", not the SDK\'s raw "shard.realm.<hex>" toString()', async () => {
     const addr = 'abcdef1234567890abcdef1234567890abcdef12';
-    const wrapper = await mountDetails(makeTx({ id: ContractId.fromEvmAddress(0, 0, `0x${addr}`) }));
+    const wrapper = await mountDetails(
+      makeTx({ id: ContractId.fromEvmAddress(0, 0, `0x${addr}`) }),
+    );
     expect(byId(wrapper, 'contract-id').text()).toBe(`0x${addr}`);
   });
 
@@ -154,29 +168,27 @@ describe('ContractExecuteDetails.vue', () => {
     userState.personal = null;
     const wrapper = await mountDetails(makeTx({ params: mintParams() }));
     expect(getAllMock).not.toHaveBeenCalled();
-    expect(byId(wrapper, 'no-abi').text()).toContain('No saved ABI for this contract');
+    expect(byId(wrapper, 'no-abi').text()).toContain('Not verified on Sourcify');
     expect(byId(wrapper, 'function').exists()).toBe(false);
   });
 
   test('decodes the called function and its static arguments', async () => {
     const wrapper = await mountDetails(makeTx({ params: mintParams() }));
-    expect(byId(wrapper, 'function').text()).toBe(
-      `mint(address to = ${ADDR}, uint256 amount = 7)`,
-    );
-    expect(wrapper.text()).not.toContain('full calldata');
+    expect(byId(wrapper, 'function').text()).toBe(`mint(address to = ${ADDR}, uint256 amount = 7)`);
+    expect(wrapper.text()).not.toContain('Calldata');
   });
 
   test('decodes a string argument (head/tail encoding), not just static types', async () => {
     const wrapper = await mountDetails(makeTx({ params: nameParams() }));
     expect(byId(wrapper, 'function').text()).toBe('setName(string n = hi)');
-    expect(wrapper.text()).not.toContain('full calldata');
+    expect(wrapper.text()).not.toContain('Calldata');
   });
 
   test('identifies the function but shows raw calldata when args are not decodable (array param)', async () => {
     const params = idsParams();
     const wrapper = await mountDetails(makeTx({ params }));
     expect(byId(wrapper, 'function').text()).toBe('setIds(...)');
-    expect(wrapper.text()).toContain('full calldata: 0x');
+    expect(wrapper.text()).toContain('Calldata: 0x');
     expect(wrapper.text()).toContain(Buffer.from(params).toString('hex'));
   });
 
@@ -185,13 +197,117 @@ describe('ContractExecuteDetails.vue', () => {
     const wrapper = await mountDetails(makeTx({ params: other }));
     expect(byId(wrapper, 'function').exists()).toBe(false);
     expect(byId(wrapper, 'no-abi').exists()).toBe(false);
-    expect(wrapper.text()).toContain('Could not match this call to a function in the saved ABI.');
+    expect(wrapper.text()).toContain('No function in the ABI matches this call.');
+  });
+
+  test('shows raw calldata when no ABI is available', async () => {
+    getAllMock.mockResolvedValue([]);
+    const params = mintParams();
+    const hex = Buffer.from(params).toString('hex');
+    const wrapper = await mountDetails(makeTx({ params }));
+    expect(byId(wrapper, 'no-abi').text()).toContain('Not verified on Sourcify');
+    expect(byId(wrapper, 'raw-calldata').text()).toContain(`Calldata: 0x${hex}`);
+  });
+
+  test('shows raw calldata when the selector is not in the ABI', async () => {
+    const other = new ContractFunctionParameters().addUint256(1)._build('burn');
+    const hex = Buffer.from(other).toString('hex');
+    const wrapper = await mountDetails(makeTx({ params: other }));
+    expect(byId(wrapper, 'raw-calldata').text()).toContain(`Calldata: 0x${hex}`);
+  });
+
+  describe('live Sourcify lookup', () => {
+    const resolved = (overrides: Record<string, unknown> = {}) => ({
+      contractId: '0.0.1001',
+      evmAddress: '0x' + '34'.repeat(20),
+      verified: { name: 'Token', match: 'exact_match', abi: ABI, sources: [], isProxy: false },
+      ...overrides,
+    });
+
+    beforeEach(() => getAllMock.mockResolvedValue([]));
+
+    test('decodes with the Sourcify ABI and labels it, without saving anything', async () => {
+      verifiedLookupMock.mockResolvedValue(resolved());
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(verifiedLookupMock).toHaveBeenCalledWith('testnet|0.0.1001', 'https://mirror.example');
+      expect(byId(wrapper, 'function').text()).toBe(
+        `mint(address to = ${ADDR}, uint256 amount = 7)`,
+      );
+      expect(byId(wrapper, 'abi-source').text().replace(/\s+/g, ' ')).toContain(
+        'Verified on Sourcify (full match)',
+      );
+      expect(addMock).not.toHaveBeenCalled();
+    });
+
+    test('labels a partial match', async () => {
+      verifiedLookupMock.mockResolvedValue(
+        resolved({ verified: { ...resolved().verified, match: 'match' } }),
+      );
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(byId(wrapper, 'abi-source').text()).toContain('partial match');
+    });
+
+    test('saves the verified contract when the button is clicked', async () => {
+      verifiedLookupMock.mockResolvedValue(resolved());
+      addMock.mockResolvedValue(makeContract({ verified: true }));
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      await wrapper
+        .get('[data-testid="button-contract-execute-details-save-contract"]')
+        .trigger('click');
+      await flushPromises();
+      expect(addMock).toHaveBeenCalledWith({
+        user_id: 'u1',
+        network: 'testnet',
+        contract_id: '0.0.1001',
+        evm_address: '0x' + '34'.repeat(20),
+        nickname: 'Token',
+        abi: JSON.stringify(ABI),
+        verified: true,
+      });
+      expect(toastSuccess).toHaveBeenCalled();
+      expect(
+        wrapper.find('[data-testid="button-contract-execute-details-save-contract"]').exists(),
+      ).toBe(false);
+    });
+
+    test('does not offer saving when logged out', async () => {
+      userState.personal = null;
+      verifiedLookupMock.mockResolvedValue(resolved());
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(
+        wrapper.find('[data-testid="button-contract-execute-details-save-contract"]').exists(),
+      ).toBe(false);
+    });
+
+    test('notes that a proxy decode may not reflect the implementation', async () => {
+      verifiedLookupMock.mockResolvedValue(
+        resolved({ verified: { ...resolved().verified, isProxy: true } }),
+      );
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(byId(wrapper, 'proxy').exists()).toBe(true);
+    });
+
+    test('a saved ABI wins and no Sourcify lookup result is used', async () => {
+      getAllMock.mockResolvedValue([makeContract({ verified: false })]);
+      verifiedLookupMock.mockResolvedValue(resolved());
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(byId(wrapper, 'abi-source').text()).toContain('ABI you imported');
+      expect(
+        wrapper.find('[data-testid="button-contract-execute-details-save-contract"]').exists(),
+      ).toBe(false);
+    });
+
+    test('labels a saved copy of a Sourcify ABI as verified', async () => {
+      getAllMock.mockResolvedValue([makeContract({ verified: true })]);
+      const wrapper = await mountDetails(makeTx({ params: mintParams() }));
+      expect(byId(wrapper, 'abi-source').text()).toContain('Verified on Sourcify');
+    });
   });
 
   test('a matching contract without calldata cannot decode', async () => {
     const wrapper = await mountDetails(makeTx());
     expect(byId(wrapper, 'function').exists()).toBe(false);
-    expect(wrapper.text()).toContain('Could not match this call');
+    expect(wrapper.text()).toContain('No function in the ABI matches this call');
   });
 
   test('corrupt saved ABI is treated as no ABI', async () => {
@@ -290,7 +406,10 @@ describe('ContractExecuteDetails.vue', () => {
     });
 
     test('shows the decoded return value once mirror node has indexed a personal transaction (after the retry delay)', async () => {
-      lookupMock.mockResolvedValue({ callResult: `0x${'2a'.padStart(64, '0')}`, errorMessage: null });
+      lookupMock.mockResolvedValue({
+        callResult: `0x${'2a'.padStart(64, '0')}`,
+        errorMessage: null,
+      });
       vi.useFakeTimers();
       const wrapper = await mountDetails(withTxId(makeTx({ params: balanceOfParams() })));
       await vi.advanceTimersByTimeAsync(1500);
@@ -300,7 +419,10 @@ describe('ContractExecuteDetails.vue', () => {
     });
 
     test('shows the mirror-node-decoded revert reason instead of a result', async () => {
-      lookupMock.mockResolvedValue({ callResult: '0x', errorMessage: 'ERC20: insufficient balance' });
+      lookupMock.mockResolvedValue({
+        callResult: '0x',
+        errorMessage: 'ERC20: insufficient balance',
+      });
       vi.useFakeTimers();
       const wrapper = await mountDetails(withTxId(makeTx({ params: balanceOfParams() })));
       await vi.advanceTimersByTimeAsync(1500);
@@ -319,14 +441,19 @@ describe('ContractExecuteDetails.vue', () => {
     });
 
     test('skips the lookup for an organization transaction still pending execution', async () => {
-      const org = { status: TransactionStatus.WAITING_FOR_SIGNATURES } as unknown as ITransactionFull;
+      const org = {
+        status: TransactionStatus.WAITING_FOR_SIGNATURES,
+      } as unknown as ITransactionFull;
       const wrapper = await mountDetails(withTxId(makeTx({ params: balanceOfParams() })), org);
       expect(lookupMock).not.toHaveBeenCalled();
       expect(wrapper.text()).not.toContain('Result');
     });
 
     test('fetches immediately (no retry delay) for an already-executed organization transaction', async () => {
-      lookupMock.mockResolvedValue({ callResult: `0x${'2a'.padStart(64, '0')}`, errorMessage: null });
+      lookupMock.mockResolvedValue({
+        callResult: `0x${'2a'.padStart(64, '0')}`,
+        errorMessage: null,
+      });
       const org = { status: TransactionStatus.EXECUTED } as unknown as ITransactionFull;
       const wrapper = await mountDetails(withTxId(makeTx({ params: balanceOfParams() })), org);
       expect(lookupMock).toHaveBeenCalled();
@@ -342,8 +469,11 @@ describe('ContractExecuteDetails.vue', () => {
       return tx;
     }
 
-    test('clears a previous transaction\'s result immediately when the displayed transaction changes, before the new one resolves', async () => {
-      lookupMock.mockResolvedValue({ callResult: `0x${'2a'.padStart(64, '0')}`, errorMessage: null });
+    test("clears a previous transaction's result immediately when the displayed transaction changes, before the new one resolves", async () => {
+      lookupMock.mockResolvedValue({
+        callResult: `0x${'2a'.padStart(64, '0')}`,
+        errorMessage: null,
+      });
       vi.useFakeTimers();
       const wrapper = await mountDetails(withTxId(makeTx({ params: balanceOfParams() })));
       await vi.advanceTimersByTimeAsync(1500);
