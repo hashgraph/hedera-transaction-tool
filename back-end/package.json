@@ -98,7 +98,7 @@
     "eslint": "catalog:",
     "eslint-config-prettier": "10.2.0",
     "eslint-plugin-prettier": "5.5.7",
-    "globals": "17.15.0",
+    "globals": "17.15.1",
     "jest": "catalog:",
     "jest-mock-extended": "4.0.2",
     "picocolors": "1.1.1",

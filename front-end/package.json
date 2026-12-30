@@ -56,11 +56,11 @@
     "jszip": "catalog:",
     "jwt-decode": "4.0.0",
     "long": "catalog:",
-    "node-forge": "1.4.5",
+    "node-forge": "1.5.0",
     "p-limit": "7.3.3",
     "pinia": "4.1.0",
     "semver": "catalog:",
-    "shiki": "^4.6.1",
+    "shiki": "^4.8.2",
     "socket.io-client": "4.8.4",
     "unzipper": "0.12.5",
     "vue-router": "5.7.1"
