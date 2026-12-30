@@ -54,7 +54,7 @@ catalog:
   '@types/node': 26.6.12
   '@types/semver': 7.8.0
   argon2: 0.45.3
-  axios: 1.22.0
+  axios: 1.23.0
   bcrypt: 6.0.0
   bcryptjs: 3.0.3
   better-sqlite3: 13.2.0
